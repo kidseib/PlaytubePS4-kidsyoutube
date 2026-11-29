@@ -236,9 +236,30 @@ TEST_CASE("the engine plays faster at a higher speed, within 0.5 to 2") {
 }
 
 namespace {
+// the pixels of the bottom third (where the subtitle is) that differ by more than 30 in a channel between two pictures
+int bottomDifference(const player::VideoFrame& a, const player::VideoFrame& b) {
+    if (a.pixels.size() != b.pixels.size() || a.width != b.width || a.height != b.height) {
+        return 0;
+    }
+    int changed = 0;
+    for (int y = a.height * 2 / 3; y < a.height; ++y) {
+        for (int x = 0; x < a.width; ++x) {
+            const std::size_t at =
+                (static_cast<std::size_t>(y) * static_cast<std::size_t>(a.width) + static_cast<std::size_t>(x)) * 4;
+            int d = 0;
+            for (int c = 0; c < 3; ++c) {
+                d += std::abs(int(a.pixels[at + static_cast<std::size_t>(c)]) - int(b.pixels[at + static_cast<std::size_t>(c)]));
+            }
+            changed += d > 30 ? 1 : 0;
+        }
+    }
+    return changed;
+}
+
 // the clip with "Bonjour" at 1 s: how many pixels of the bottom third differ from the same picture without it
 int subtitlePixels(const player::EngineOptions& base) {
-    const auto frameAt = [](player::EngineOptions options, bool withSubtitle) {
+    // `plain`: the same picture without the subtitle, to know when the text actually reached the frame
+    const auto frameAt = [](player::EngineOptions options, const player::VideoFrame* plain) {
         options.audioOutput = "null";
         auto engine = player::Engine::create(options, [] {});
         REQUIRE(engine != nullptr);
@@ -246,34 +267,41 @@ int subtitlePixels(const player::EngineOptions& base) {
         player::VideoFrame frame;
         const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(8);
         bool added = false;
+        int difference = 0;
         while (std::chrono::steady_clock::now() < end) {
             for (player::EngineEvent e : engine->drainEvents()) {
-                if (e == player::EngineEvent::FileLoaded && withSubtitle && !added) {
-                    engine->addSubtitle(kSubtitle, true);
+                // once mpv has the file open: added before that, the subtitle file is refused (and was lost silently)
+                if (e == player::EngineEvent::FileLoaded && plain != nullptr && !added) {
+                    REQUIRE(engine->addSubtitle(kSubtitle, true));
                     added = true;
+                    // paused, mpv does not redraw the picture for a new subtitle on its own: a seek to the same
+                    // position asks for the picture again, this time with the text (the cue starts at 1 s)
+                    engine->seekTo(1.0);
                 }
             }
             engine->setPaused(true);
             engine->renderIfDue(frame);
+            if (frame.serial > 0) {
+                if (plain == nullptr) {
+                    break;  // the picture without subtitles
+                }
+                difference = bottomDifference(*plain, frame);
+                if (difference > 0) {
+                    break;  // this picture carries the subtitle
+                }
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        REQUIRE(frame.serial > 0);
+        if (plain != nullptr) {
+            REQUIRE_MESSAGE(difference > 0, "the subtitle never reached the picture");
         }
         return frame;
     };
-    const player::VideoFrame plain = frameAt(base, false);
-    const player::VideoFrame shown = frameAt(base, true);
+    const player::VideoFrame plain = frameAt(base, nullptr);
+    const player::VideoFrame shown = frameAt(base, &plain);
     REQUIRE(plain.pixels.size() == shown.pixels.size());
-    int changed = 0;
-    for (int y = plain.height * 2 / 3; y < plain.height; ++y) {
-        for (int x = 0; x < plain.width; ++x) {
-            const std::size_t at = (static_cast<std::size_t>(y) * static_cast<std::size_t>(plain.width) + static_cast<std::size_t>(x)) * 4;
-            int d = 0;
-            for (int c = 0; c < 3; ++c) {
-                d += std::abs(int(plain.pixels[at + static_cast<std::size_t>(c)]) - int(shown.pixels[at + static_cast<std::size_t>(c)]));
-            }
-            changed += d > 30 ? 1 : 0;
-        }
-    }
-    return changed;
+    return bottomDifference(plain, shown);
 }
 }  // namespace
 

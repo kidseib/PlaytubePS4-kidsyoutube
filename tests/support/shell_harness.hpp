@@ -4,9 +4,11 @@
 
 #include <unistd.h>
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "app/shell/cards.hpp"
@@ -86,6 +88,22 @@ struct Shell {
     void frames(int count = 5) {
         for (int i = 0; i < count; ++i) {
             application->update(1000.0f / 60.0f);
+        }
+    }
+    // Pumped frames until `done` holds (the worker threads' answers come back in their own time), or `ms` pass:
+    // true when it held. For what a screen does once a job returns; `frames(n)` is only a guess at that wait.
+    template <typename Done>
+    bool until(int ms, Done done) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        for (;;) {
+            frames(1);
+            if (done()) {
+                return true;
+            }
+            if (std::chrono::steady_clock::now() >= end) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
     }
     void press(Action action) {

@@ -227,8 +227,15 @@ void Engine::open(const std::string& url, double startSeconds, const std::string
     impl_->command({"loadfile", url.c_str(), "replace"});
 }
 
-void Engine::addSubtitle(const std::string& url, bool select) {
-    impl_->command({"sub-add", url.c_str(), select ? "select" : "auto"});
+bool Engine::addSubtitle(const std::string& url, bool select) {
+    // blocking (unlike the media commands): the caller learns whether mpv took the file, and a file added while the
+    // media is still opening would be refused silently otherwise
+    const char* args[] = {"sub-add", url.c_str(), select ? "select" : "auto", nullptr};
+    const int rc = mpv_command(impl_->mpv, args);
+    if (rc < 0) {
+        PF_LOG_WARN("mpv: sub-add refused: %s", mpv_error_string(rc));
+    }
+    return rc >= 0;
 }
 
 void Engine::setPaused(bool paused) {

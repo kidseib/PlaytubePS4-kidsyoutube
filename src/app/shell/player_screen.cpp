@@ -1501,12 +1501,14 @@ private:
             markDirty();
         }
         frameShown_ = frameShown_ || freshPicture;
+        if (frameShown_ && history_) {
+            // as soon as there is a picture, at position 0 too: a video opened paused on its first frame is watched,
+            // and this first report is what puts it into the account's history
+            history_->update(state.position, state.paused);
+        }
         if (frameShown_ && state.position > 0) {
             lastPosition_ = state.position;
             lastDuration_ = state.duration;
-            if (history_) {
-                history_->update(state.position, state.paused);
-            }
             if (t - progressSavedMs_ > kProgressSaveMs) {  // kept on the console now and then while it plays
                 progressSavedMs_ = t;
                 recordProgress(true);

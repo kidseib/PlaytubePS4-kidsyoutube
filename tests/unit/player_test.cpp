@@ -973,6 +973,8 @@ TEST_CASE("player: signed in, the video goes into the account's YouTube history;
     app::openVideo(shell.session, "dQw4w9WgXcQ");
     shell.frames(10);
     REQUIRE(picture(shell));
+    // the playback report is sent from the app's worker, after the player's answer: wait for it, not 10 frames
+    REQUIRE(shell.until(5000, [&] { return !shell.youtube.requestsTo("/api/stats/playback").empty(); }));
     const auto players = shell.youtube.requestsTo("/youtubei/v1/player");
     REQUIRE_FALSE(players.empty());
     CHECK(players.back().clientName == "TVHTML5");  // the account's reporting addresses

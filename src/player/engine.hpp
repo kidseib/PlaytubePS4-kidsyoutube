@@ -58,7 +58,9 @@ public:
     // An HLS playlist (a live stream, or a video YouTube offers only that way): the only kind of file allowed to
     // open others (its segments).
     void loadPlaylist(const std::string& url, double startSeconds = 0);
-    void addSubtitle(const std::string& url, bool select);
+    // A subtitle file added to the current one (`select`: shown now). True when mpv took it: it refuses one added
+    // before it has the file (the caller would otherwise believe the subtitles are on when they are not).
+    bool addSubtitle(const std::string& url, bool select);
     void setPaused(bool paused);
     void seekTo(double seconds);
     void setAudioTrack(int mpvId);     // mpv track ids start at 1
