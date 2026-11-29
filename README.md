@@ -45,6 +45,10 @@ No ads, sponsor segments skipped, your account if you want it.</p>
 - **For the whole household:** one profile per PS4 account, 14 languages, an accent colour of your choice, a
   clock as the screensaver, and updates offered at the top of the settings and downloaded in one press.
 
+- **A kids mode:** the same app can show YouTube Kids instead of YouTube (Settings › Children › Kids mode), with
+  its own videos, its search and its content setting (Preschool, Younger, Older); a parent code keeps the grown-ups'
+  screen to yourself. Nothing of the account follows the children: no history, no comments, no likes.
+
 ## Alternatives
 
 - The official YouTube PKG with the [yt_adskip_ps4](https://github.com/earthonion/yt_adskip_ps4) plugin by

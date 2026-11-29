@@ -31,6 +31,10 @@ struct Settings {
     bool shorts = true;                   // Shorts on the home, channels, feeds and suggestions (search keeps them)
     bool watchHistory = true;             // signed in: videos watched go into the account's YouTube history
     std::string logo = "playtube";        // the header's logo: "playtube", or "youtube" (fetched from YouTube)
+    // The kids mode (YouTube Kids: its own API, no account, a content setting and a parent code)
+    bool kidsMode = false;           // the app opens on YouTube Kids until a grown-up leaves it
+    std::string kidsBand = "younger";  // "preschool", "younger" or "older"
+    std::string kidsPin;             // the parent code's hash ("" while none is set)
 };
 
 // The player's scale of a subtitle size (1 for an unknown one).

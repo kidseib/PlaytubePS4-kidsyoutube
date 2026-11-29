@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0 (2026-11-29)
+
+- A kids mode (off by default, Settings › Children › Kids mode): Playtube shows YouTube Kids instead of YouTube on
+  this console, with its home by category, its search and its videos only. Children navigate with the same
+  controller; the D-pad moves, ◯ plays, △ opens a playlist.
+- The kids mode follows YouTube Kids' content setting (Preschool, Younger, Older), chosen by a parent. A parent
+  code (4 to 8 digits, typed twice and kept only as a hash) opens the parents' screen, where the setting changes and
+  the mode is left; without a code, the screen opens straight away.
+- Nothing of the account in the kids mode: no watch history, no likes, no comments, no subscriptions, no
+  SponsorBlock, no DeArrow, no queue.
+- Made-for-kids videos play: the kids player, then the embedded player, are tried before the other clients, which
+  refuse those videos.
+
 ## 1.2.0 (2026-11-21)
 
 - The player is tidier: one row of round icons under the progress bar, the settings (quality, speed, volume,

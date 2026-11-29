@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "app/kids.hpp"
+
 #include "core/file_io.hpp"
 #include "core/log.hpp"
 #include "core/strings.hpp"
@@ -97,6 +99,13 @@ Settings loadSettings(const std::string& path) {
     if (core::json::string(root, "logo") == "youtube") {
         settings.logo = "youtube";
     }
+    settings.kidsMode = core::json::boolean(root, "kidsMode", false);
+    settings.kidsBand = kidsBandId(core::json::string(root, "kidsBand"));
+    // a damaged parent code is dropped (it would lock the kids mode behind nothing)
+    const std::string pin = core::json::string(root, "kidsPin");
+    settings.kidsPin = pin.size() == 64 && pin.find_first_not_of("0123456789abcdef") == std::string::npos
+                           ? pin
+                           : std::string();
     return settings;
 }
 
@@ -137,6 +146,9 @@ bool saveSettings(const std::string& path, const Settings& settings) {
     writer.key("shorts").value(settings.shorts);
     writer.key("dearrow").value(settings.dearrow);
     writer.key("logo").value(settings.logo);
+    writer.key("kidsMode").value(settings.kidsMode);
+    writer.key("kidsBand").value(settings.kidsBand);
+    writer.key("kidsPin").value(settings.kidsPin);
     writer.end();
     return core::writeFileAtomic(path, writer.str());
 }

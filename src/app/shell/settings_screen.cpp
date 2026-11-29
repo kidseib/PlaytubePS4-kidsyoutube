@@ -210,6 +210,17 @@ public:
             shorts_->setValue(onOff(session_.settings().shorts));
         });
 
+        addHeading(*column, ui::tr("kids.settings_heading"));
+        kidsMode_ = column->add<ui::ValueRow>(ui::tr("kids.mode"), onOff(session_.settings().kidsMode), [this] {
+            Settings& settings = session_.settings();
+            settings.kidsMode = !settings.kidsMode;
+            session_.saveSettings();
+            kidsMode_->setValue(onOff(settings.kidsMode));
+            if (settings.kidsMode) {  // the kids home replaces this screen
+                later([this] { openKids(session_, KidsTab::Home); });
+            }
+        });
+
         addHeading(*column, ui::tr("settings.account"));
         if (session_.account().signedIn()) {
             column->add<ui::ValueRow>(ui::tr("settings.account.youtube"), core::withoutEmoji(session_.account().name()),
@@ -496,6 +507,7 @@ private:
     ui::ValueRow* watchHistory_ = nullptr;
     ui::ValueRow* dearrow_ = nullptr;
     ui::ValueRow* shorts_ = nullptr;
+    ui::ValueRow* kidsMode_ = nullptr;
     ui::ValueRow* logo_ = nullptr;
     ui::ValueRow* subtitleBackground_ = nullptr;
     bool downloading_ = false;

@@ -14,8 +14,7 @@
 namespace playtube::app {
 
 // The screen of a tab of the navigation bar (it replaces the whole stack).
-std::unique_ptr<ui::Screen> makeTab(AppSession& session, Tab tab);
-// Accueil: the signed-in feeds, then a row per home topic.
+std::unique_ptr<ui::Screen> makeTab(AppSession& session, Tab tab);// Accueil: the signed-in feeds, then a row per home topic.
 std::unique_ptr<ui::Screen> makeHome(AppSession& session);
 // Recherche: the field, recent searches, results with more pages; a pasted link plays the video.
 std::unique_ptr<ui::Screen> makeSearch(AppSession& session);
@@ -60,7 +59,12 @@ void openChannelPlaylists(AppSession& session, const std::string& channelId, con
 
 // Accent colour, language, about.
 std::unique_ptr<ui::Screen> makeSettings(AppSession& session);
-// The SponsorBlock categories to skip (pushed from the settings).
+
+// The kids mode (YouTube Kids): its home, its search, and the grown-ups' screen (content setting, parent code,
+// leaving the mode). Each replaces the whole stack, as a tab does.
+enum class KidsTab { Home, Search, Parents };
+std::unique_ptr<ui::Screen> makeKids(AppSession& session, KidsTab tab);
+void openKids(AppSession& session, KidsTab tab);// The SponsorBlock categories to skip (pushed from the settings).
 std::unique_ptr<ui::Screen> makeSponsorCategories(AppSession& session);
 // The home topics: add, remove, reorder (pushed from the settings).
 std::unique_ptr<ui::Screen> makeTopics(AppSession& session);

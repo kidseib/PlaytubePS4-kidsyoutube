@@ -44,6 +44,18 @@ struct VideoPage {
     std::string continuation;  // empty on the last page
 };
 
+// A row of YouTube Kids' home: a category (Shows, Music, Learning, Explore…) with the videos that came with the
+// home, or `params` to ask for them when it did not carry them.
+struct KidsShelf {
+    std::string title;
+    std::string params;  // the category's browse params; empty when `videos` came with the home
+    VideoPage videos;
+};
+
+struct KidsHome {
+    std::vector<KidsShelf> shelves;  // in the reply's order
+};
+
 struct Channel {
     std::string id;
     std::string name;

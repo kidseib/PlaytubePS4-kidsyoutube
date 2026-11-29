@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/kids.hpp"
 #include "app/shell/autoplay.hpp"
 #include "app/shell/chrome.hpp"
 #include "app/shell/clock.hpp"
@@ -276,7 +277,8 @@ public:
             lastPosition_ = static_cast<double>(ProgressStore::resumeAt(*progress));
             resumedFrom_ = lastPosition_;
         }
-        if (session.account().signedIn() && session.settings().watchHistory) {  // into the account's history
+        // into the account's history (never from the kids mode: YouTube Kids has no account)
+        if (watchHistoryAllowed(session.settings(), session.account().signedIn())) {
             history_ = std::make_unique<WatchHistory>(session, videoId_);
         }
         focusable = true;
@@ -514,21 +516,27 @@ private:
 
     // which icons apply to this video (the streams, the video page, the account and the queue tell)
     void refreshRow() {
-        const bool signedIn = session_.account().signedIn();
-        const bool channel = !channelId().empty();
+        PlayerGatesInput state;
+        state.accountSignedIn = session_.account().signedIn();
+        state.live = streams_.live;
+        state.hasChat = !liveChat_.empty();
+        state.hasChannel = !channelId().empty();
+        state.queueSize = session_.watchQueue().size();
+        const PlayerGates gates = playerGates(session_.settings(), state);
         fromStartIcon_->visible = !streams_.live && resumedFrom_ > 0;
-        likeIcon_->visible = signedIn;
-        dislikeIcon_->visible = signedIn;
-        chatIcon_->visible = streams_.live && !liveChat_.empty();
-        saveIcon_->visible = signedIn;
-        subscribeIcon_->visible = signedIn && channel;
-        const std::size_t queued = session_.watchQueue().size();
-        queueIcon_->visible = queued > 0;
+        likeIcon_->visible = gates.like;
+        dislikeIcon_->visible = gates.dislike;
+        chatIcon_->visible = gates.chat;
+        commentsIcon_->visible = gates.comments;
+        saveIcon_->visible = gates.save;
+        subscribeIcon_->visible = gates.subscribe;
+        const std::size_t queued = state.queueSize;
+        queueIcon_->visible = gates.queue;
         const std::string queueLabel = ui::tr("queue.button", {std::to_string(queued)});
         if (queueLabel != queueIcon_->label()) {
             queueIcon_->setLabel(queueLabel);
         }
-        channelIcon_->visible = channel;
+        channelIcon_->visible = gates.channel;
         if (!channelName_.empty()) {  // its initial once known (kept after); a channel glyph until then
             channelIcon_->setInitial(initialOf(channelName_));
             channelIcon_->setPicture(channelAvatar_);
@@ -855,8 +863,12 @@ private:
         AppSession* shared = &session_;
         const std::string id = videoId_;
         const core::CancelToken cancel = token_;
+        const bool kids = kidsPlayer(session_.settings());
+        const youtube::KidsBand band = kidsBandOf(session_.settings());
         run<core::Result<youtube::NextReply>>(
-            [shared, id, cancel] { return shared->youtube().next(id, cancel); },
+            [shared, id, cancel, kids, band] {
+                return kids ? shared->youtube().kidsNext(id, band, cancel) : shared->youtube().next(id, cancel);
+            },
             [this](core::Result<youtube::NextReply> next) {
                 commentsFetching_ = false;
                 if (!next.ok()) {
@@ -1224,8 +1236,11 @@ private:
         const std::string invidious = session_.settings().invidious;
         const core::CancelToken cancel = token_;
         run<core::Result<youtube::Streams>>(
-            [shared, id, height, invidious, cancel] {
-                return shared->youtube().streams(id, height, invidious, cancel);
+            [shared, id, height, invidious, cancel, kids = kidsPlayer(session_.settings()),
+             band = kidsBandOf(session_.settings())] {
+                // the kids player first: the ordinary clients refuse made-for-kids videos
+                return kids ? shared->youtube().kidsStreams(id, height, band, cancel)
+                            : shared->youtube().streams(id, height, invidious, cancel);
             },
             [this, at, generation](core::Result<youtube::Streams> streams) {
                 if (generation == startGeneration_) {  // a later start (another quality) supersedes this one
@@ -1239,8 +1254,13 @@ private:
             const bool signedIn = session_.account().signedIn();
             const bool dislikes = session_.settings().dislikes;
             run<Extras>(
-                [shared, id, sponsorBlock, categories, signedIn, dislikes, cancel] {
+                [shared, id, sponsorBlock, categories, signedIn, dislikes, cancel, kids = kidsPlayer(session_.settings()),
+                 band = kidsBandOf(session_.settings())] {
                     Extras extras;
+                    if (kids) {  // the kids page: its related videos, nothing of the account or of SponsorBlock
+                        extras.next = shared->youtube().kidsNext(id, band, cancel);
+                        return extras;
+                    }
                     extras.next = shared->youtube().next(id, cancel);
                     if (dislikes) {
                         auto votes = shared->youtube().votes(id, cancel);
@@ -1388,8 +1408,12 @@ private:
         AppSession* shared = &session_;
         const std::string id = videoId_;
         const core::CancelToken cancel = token_;
+        const bool kids = kidsPlayer(session_.settings());
+        const youtube::KidsBand band = kidsBandOf(session_.settings());
         run<core::Result<youtube::NextReply>>(
-            [shared, id, cancel] { return shared->youtube().next(id, cancel); },
+            [shared, id, cancel, kids, band] {
+                return kids ? shared->youtube().kidsNext(id, band, cancel) : shared->youtube().next(id, cancel);
+            },
             [this](core::Result<youtube::NextReply> next) {
                 if (next.ok()) {
                     applyPage(next.value());

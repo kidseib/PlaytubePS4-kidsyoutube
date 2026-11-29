@@ -218,6 +218,9 @@ std::unique_ptr<ui::Screen> firstScreen(const std::string& name, AppSession& ses
     if (name != "shell") {
         PF_LOG_WARN("unknown screen %s, starting the app", name.c_str());
     }
+    if (session.settings().kidsMode) {
+        return makeKids(session, KidsTab::Home);  // a console's child account stays in the kids mode
+    }
     return makeTab(session, Tab::Home);
 }
 

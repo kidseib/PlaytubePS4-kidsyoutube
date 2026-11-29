@@ -8,7 +8,7 @@ if(PLATFORM_PS4 AND NOT CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{OPENORBIS}/cmake/ps4.cmake" CACHE FILEPATH "")
 endif()
 
-project(Playtube VERSION 1.2.0 LANGUAGES C CXX)
+project(Playtube VERSION 1.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -194,10 +194,12 @@ add_library(playtube_core STATIC
     src/app/update.cpp
     src/app/profiles.cpp
     src/app/progress.cpp
+    src/app/kids.cpp
     src/app/shell/cards.cpp
     src/app/shell/channel_screen.cpp
     src/app/shell/playlist_screen.cpp
     src/app/shell/chat_panel.cpp
+    src/app/shell/kids_screen.cpp
     src/app/shell/comments_panel.cpp
     src/app/shell/autoplay.cpp
     src/app/shell/chrome.cpp

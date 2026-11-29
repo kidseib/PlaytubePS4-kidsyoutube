@@ -774,6 +774,119 @@ core::Result<VideoPage> parseTiles(std::string_view text) {
     return page;
 }
 
+// A playlist (a show) of the kids home: compactPlaylistRenderer
+std::optional<Video> fromCompactPlaylist(V renderer) {
+    Video playlist;
+    playlist.playlist = true;
+    playlist.id = json::string(renderer, "playlistId");
+    if (!browsablePlaylist(playlist.id)) {
+        return std::nullopt;
+    }
+    playlist.title = readText(at(renderer, "title"));
+    if (playlist.title.empty()) {
+        return std::nullopt;
+    }
+    playlist.channelName = readText(at(renderer, "shortBylineText"));
+    playlist.videoCountText = readText(at(renderer, "videoCountText"));
+    V thumbnails = at(at(renderer, "thumbnail"), "thumbnails");
+    if (thumbnails == nullptr) {  // a show's picture, in its own renderer
+        thumbnails = at(at(at(renderer, "thumbnailRenderer"), "playlistVideoThumbnailRenderer"), "thumbnail");
+    }
+    if (thumbnails == nullptr) {
+        thumbnails = first(renderer, "thumbnails");
+    }
+    playlist.thumbnail = jpegThumbnail(bestImage(thumbnails));
+    return playlist;
+}
+
+// The next page of a kids list: its item section's own continuations (no continuation item like the web's).
+std::string kidsContinuation(V root) {
+    std::string token;
+    forEach(root, "nextContinuationData", [&](V data) {
+        if (token.empty()) {
+            token = json::string(data, "continuation");
+        }
+    });
+    return token;
+}
+
+core::Result<KidsHome> parseKidsHome(std::string_view text) {
+    const auto doc = parseJson(text);
+    if (!doc) {
+        return badReply("kids home: not JSON");
+    }
+    V screen = first(doc->root(), "kidsHomeScreenRenderer");
+    if (screen == nullptr) {
+        return badReply("kids home: no home");
+    }
+    KidsHome home;
+    V anchors = at(screen, "anchors");
+    for (std::size_t i = 0; i < count(anchors) && home.shelves.size() < kMaxItems; ++i) {
+        V section = item(anchors, i);
+        if (V wrapped = at(section, "anchoredSectionRenderer"); wrapped != nullptr) {
+            section = wrapped;  // some replies wrap the category, others not
+        }
+        if (section == nullptr) {
+            continue;
+        }
+        KidsShelf shelf;
+        shelf.title = readText(at(section, "title"));
+        shelf.params = json::string(at(at(section, "navigationEndpoint"), "browseEndpoint"), "params");
+        if (shelf.title.empty()) {
+            continue;  // a category without a name is not shown
+        }
+        // the videos the home carried, in the reply's order (its shows first)
+        forEachOf(at(section, "content"), {"compactVideoRenderer", "compactPlaylistRenderer"},
+                  [&](const std::string& key, V value) {
+                      if (auto video = key == "compactVideoRenderer" ? fromVideoRenderer(value)
+                                                                     : fromCompactPlaylist(value)) {
+                          add(shelf.videos, std::move(*video));
+                      }
+                  });
+        if (shelf.videos.items.empty() && shelf.params.empty()) {
+            continue;
+        }
+        home.shelves.push_back(std::move(shelf));
+    }
+    return home;
+}
+
+core::Result<VideoPage> parseKidsTiles(std::string_view text) {
+    auto home = parseKidsHome(text);
+    if (!home.ok()) {
+        return home.error();
+    }
+    VideoPage page;
+    for (const KidsShelf& shelf : home.value().shelves) {
+        for (const Video& video : shelf.videos.items) {
+            add(page, video);
+        }
+    }
+    return page;
+}
+
+core::Result<VideoPage> parseKidsSearch(std::string_view text) {
+    const auto doc = parseJson(text);
+    if (!doc) {
+        return badReply("kids search: not JSON");
+    }
+    VideoPage page;
+    forEachOf(doc->root(), {"compactVideoRenderer", "compactChannelRenderer"},
+              [&](const std::string& key, V value) {
+                  if (key == "compactChannelRenderer") {
+                      if (auto channel = fromChannelRenderer(value)) {
+                          add(page, std::move(*channel));
+                      }
+                      return;
+                  }
+                  if (auto video = fromVideoRenderer(value)) {
+                      add(page, std::move(*video));
+                  }
+              });
+    page.continuation = kidsContinuation(doc->root());
+    return page;
+}
+
 core::Result<std::vector<std::string>> parseSuggestions(std::string_view text) {
     const auto doc = parseJson(text);
     if (!doc || !yyjson_is_arr(doc->root())) {

@@ -23,6 +23,12 @@ core::Result<PlayerReply> parsePlayer(std::string_view json);  // any client's p
 // TVHTML5 browse (signed-in feeds, playlists, a playlist's videos) or continuation; playlist tiles become
 // playlist items (mixes left out)
 core::Result<VideoPage> parseTiles(std::string_view json);
+// WEB_KIDS browse of FEkids_home: the categories of the kids home (their videos, or the params that ask for them)
+core::Result<KidsHome> parseKidsHome(std::string_view json);
+// The same reply flattened: every video of every category, in order (a category asked for by its params)
+core::Result<VideoPage> parseKidsTiles(std::string_view json);
+// WEB_KIDS search, first page or continuation: kids videos and channels, in their order
+core::Result<VideoPage> parseKidsSearch(std::string_view json);
 // WEB next of a comment section's continuation: a page of comments, or of a comment's replies
 core::Result<CommentPage> parseComments(std::string_view json);
 core::Result<ChatPage> parseLiveChat(std::string_view json);  // WEB live_chat/get_live_chat

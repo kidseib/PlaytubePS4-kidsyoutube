@@ -24,6 +24,9 @@ struct ClientProfile {
     std::vector<std::pair<const char*, const char*>> context;
     int androidSdk = 0;
     bool muxedOnly = false;  // separate streams stop after about 5 MB without a PO token (IOS, ANDROID)
+    const char* origin = "https://www.youtube.com";  // the Origin header its requests carry
+    const char* clientScreen = nullptr;              // "EMBED" for the embedded player
+    const char* thirdParty = nullptr;                // context.thirdParty, as JSON
 };
 
 namespace {
@@ -40,6 +43,9 @@ const char* const kVrAgent =
 const char* const kIosAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
 const char* const kAndroidAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip";
 const char* const kTvAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version";
+const char* const kEmbedAgent =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 "
+    "Safari/605.1.15";
 
 const ClientProfile kWeb{"WEB", 1, "2.20250923.01.00", kWebAgent, {}};
 const ClientProfile kTv{"TVHTML5", 7, "7.20250923.13.00", kTvAgent, {}};
@@ -59,6 +65,40 @@ const ClientProfile kAndroid{"ANDROID", 3, "20.10.38", kAndroidAgent,
                              {{"osName", "Android"}, {"osVersion", "11"}, {"userAgent", kAndroidAgent}},
                              30,
                              true};
+// YouTube Kids' web client: its own API surface, its own origin, and no account (it takes no bearer token)
+const ClientProfile kKids{"WEB_KIDS", 76, "2.20260205.00.00", kWebAgent, {}, 0, false,
+                          "https://www.youtubekids.com"};
+// The embedded player: it serves the streams the mobile clients refuse ("made for kids" videos, above all)
+const ClientProfile kEmbedded{"WEB_EMBEDDED_PLAYER", 96, "2.20260205.00.00", kEmbedAgent, {}, 0, false,
+                              "https://www.youtube.com", "EMBED", R"({"embedUrl":"https://www.youtube.com"})"};
+
+// The content setting a kids request asks for
+const char* kidsBandPreference(KidsBand band) {
+    switch (band) {
+        case KidsBand::Preschool: return "KIDS_CORPUS_PREFERENCE_PRESCHOOL";
+        case KidsBand::Older: return "KIDS_CORPUS_PREFERENCE_OLDER";
+        case KidsBand::Younger: break;
+    }
+    return "KIDS_CORPUS_PREFERENCE_YOUNGER";
+}
+
+// context.client.kidsAppInfo: the age band, the categories and the search mode of the kids web app
+std::string kidsAppInfoJson(KidsBand band) {
+    json::Writer writer;
+    writer.object();
+    writer.key("categorySettings").object().key("enabledCategories").array();
+    for (const char* category : {"approved_for_you", "music", "learning", "explore", "shows", "gaming", "sports",
+                                 "collections", "favorites", "shared_by_parents"}) {
+        writer.value(category);
+    }
+    writer.end();  // enabledCategories
+    writer.end();  // categorySettings
+    writer.key("contentSettings").object().key("corpusPreference").value(kidsBandPreference(band));
+    writer.key("kidsNoSearchMode").value("YT_KIDS_NO_SEARCH_MODE_OFF");
+    writer.end();  // contentSettings
+    writer.end();  // kidsAppInfo
+    return writer.str();
+}
 
 // "Videos" and "Playlists" tabs of a channel
 const char* const kChannelVideos = "EgZ2aWRlb3PyBgQKAjoA";
@@ -101,7 +141,7 @@ Client::Client(const net::HttpClient& http, Endpoints endpoints, std::string hl,
 
 core::Result<std::string> Client::post(const ClientProfile& profile, const char* endpoint, const Fields& fields,
                                        const std::string& accessToken, const core::CancelToken& cancel,
-                                       const Fields& json) const {
+                                       const Fields& json, const std::string* kidsAppInfo) const {
     if (cancel.cancelled()) {
         return cancelled();
     }
@@ -116,6 +156,15 @@ core::Result<std::string> Client::post(const ClientProfile& profile, const char*
     }
     if (profile.androidSdk > 0) {
         body.key("androidSdkVersion").value(profile.androidSdk);
+    }
+    if (profile.clientScreen != nullptr) {
+        body.key("clientScreen").value(profile.clientScreen);
+    }
+    if (kidsAppInfo != nullptr) {
+        body.key("kidsAppInfo").raw(*kidsAppInfo);
+    }
+    if (profile.thirdParty != nullptr) {
+        body.key("thirdParty").raw(profile.thirdParty);
     }
     if (!visitor.empty()) {
         body.key("visitorData").value(visitor);
@@ -138,7 +187,10 @@ core::Result<std::string> Client::post(const ClientProfile& profile, const char*
                        {"User-Agent", profile.userAgent},
                        {"X-YouTube-Client-Name", std::to_string(profile.id)},
                        {"X-YouTube-Client-Version", profile.version},
-                       {"Origin", "https://www.youtube.com"}};
+                       {"Origin", profile.origin}};
+    if (std::strcmp(profile.origin, "https://www.youtube.com") != 0) {  // the kids app sends its Referer too
+        request.headers.emplace_back("Referer", std::string(profile.origin) + "/");
+    }
     if (!visitor.empty()) {
         request.headers.emplace_back("X-Goog-Visitor-Id", visitor);
     }
@@ -589,6 +641,107 @@ core::Result<core::Unit> Client::addToPlaylist(const std::string& playlistId, co
         return core::makeError(core::ErrorKind::BadResponse, "edit_playlist: not added");
     }
     return core::Unit{};
+}
+
+core::Result<KidsHome> Client::kidsHome(KidsBand band, const core::CancelToken& cancel) const {
+    const std::string info = kidsAppInfoJson(band);
+    return parsed<KidsHome>(post(kKids, "browse", {{"browseId", "FEkids_home"}}, "", cancel, {}, &info),
+                            parseKidsHome);
+}
+
+core::Result<VideoPage> Client::kidsCategory(const std::string& params, KidsBand band,
+                                             const core::CancelToken& cancel) const {
+    if (params.empty()) {
+        return core::makeError(core::ErrorKind::BadResponse, "kids category: no params");
+    }
+    const std::string info = kidsAppInfoJson(band);
+    return parsed<VideoPage>(
+        post(kKids, "browse", {{"browseId", "FEkids_home"}, {"params", params}}, "", cancel, {}, &info),
+        parseKidsTiles);
+}
+
+core::Result<VideoPage> Client::kidsSearch(const std::string& query, KidsBand band,
+                                           const core::CancelToken& cancel) const {
+    const std::string info = kidsAppInfoJson(band);
+    return parsed<VideoPage>(post(kKids, "search", {{"query", query}}, "", cancel, {}, &info), parseKidsSearch);
+}
+
+core::Result<VideoPage> Client::kidsSearchMore(const std::string& continuation, KidsBand band,
+                                               const core::CancelToken& cancel) const {
+    const std::string info = kidsAppInfoJson(band);
+    return parsed<VideoPage>(post(kKids, "search", {{"continuation", continuation}}, "", cancel, {}, &info),
+                             parseKidsSearch);
+}
+
+core::Result<NextReply> Client::kidsNext(const std::string& videoId, KidsBand band,
+                                         const core::CancelToken& cancel) const {
+    const std::string info = kidsAppInfoJson(band);
+    return parsed<NextReply>(post(kKids, "next", {{"videoId", videoId}}, "", cancel, {}, &info), parseNext);
+}
+
+core::Result<Streams> Client::kidsStreams(const std::string& videoId, int maxHeight, KidsBand band,
+                                          const core::CancelToken& cancel) const {
+    const std::string info = kidsAppInfoJson(band);
+    std::optional<std::string> reason;  // set when a client refused (YouTube may give no words)
+    std::optional<core::Error> failure;
+    // One client's answer: its streams when it offers playable ones
+    const auto tryWith = [&](const ClientProfile& profile, const std::string* appInfo) -> std::optional<Streams> {
+        const auto reply = parsed<PlayerReply>(
+            post(profile, "player", {{"videoId", videoId}}, "", cancel, {}, appInfo), parsePlayer);
+        if (!reply.ok()) {
+            PF_LOG_INFO("youtube: %s player: %s", profile.name, reply.error().message.c_str());
+            failure = reply.error();
+            return std::nullopt;
+        }
+        if (!reply.value().playable) {
+            PF_LOG_INFO("youtube: %s refused: %s", profile.name, reply.value().reason.c_str());
+            if (!reason || reason->empty()) {
+                reason = reply.value().reason;
+            }
+            return std::nullopt;
+        }
+        auto chosen = chooseStreams(reply.value(), maxHeight);
+        if (chosen && !chosen->video.empty() &&
+            (!reachable(chosen->video, profile.userAgent, cancel) ||
+             (!chosen->audio.empty() && !reachable(chosen->audio, profile.userAgent, cancel)))) {
+            chosen.reset();
+        }
+        if (!chosen) {
+            return std::nullopt;
+        }
+        chosen->userAgent = profile.userAgent;
+        chosen->client = profile.name;
+        return chosen;
+    };
+    // The kids player first, then the embedded one: the ordinary clients refuse made-for-kids videos
+    if (auto chosen = tryWith(kKids, &info)) {
+        return std::move(*chosen);
+    }
+    if (cancel.cancelled()) {
+        return cancelled();
+    }
+    if (auto chosen = tryWith(kEmbedded, nullptr)) {
+        return std::move(*chosen);
+    }
+    if (cancel.cancelled()) {
+        return cancelled();
+    }
+    // then the ordinary chain: a muxed 360p may still come
+    bool setback = false;
+    bool blocked = false;
+    if (auto chosen = fromClients(videoId, maxHeight, cancel, reason, failure, setback, blocked)) {
+        return std::move(*chosen);
+    }
+    if (cancel.cancelled()) {
+        return cancelled();
+    }
+    if (reason) {
+        return core::makeError(blocked ? core::ErrorKind::Blocked : core::ErrorKind::Server, *reason);
+    }
+    if (failure) {
+        return *failure;
+    }
+    return core::makeError(core::ErrorKind::BadResponse, "no playable stream");
 }
 
 core::Result<std::string> Client::accountName(const std::string& accessToken, const core::CancelToken& cancel) const {

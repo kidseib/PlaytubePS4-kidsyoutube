@@ -22,6 +22,9 @@ struct ClientProfile;
 // Largest reply accepted (a search page is about 1 MiB).
 constexpr std::size_t kMaxReplyBytes = 8u * 1024u * 1024u;
 
+// The content setting of YouTube Kids: the corpus its home, its search and its suggestions draw from.
+enum class KidsBand { Preschool, Younger, Older };
+
 struct Endpoints {
     std::string youtube = "https://www.youtube.com";
     std::string suggest = "https://clients1.google.com";
@@ -89,6 +92,24 @@ public:
                                  const core::CancelToken& cancel = {}) const;
     core::Result<VideoPage> feedMore(const std::string& continuation, const std::string& accessToken,
                                      const core::CancelToken& cancel = {}) const;
+
+    // YouTube Kids (the WEB_KIDS client). It takes no account and no bearer token: none is ever sent, whatever
+    // the account's state. `band` is its content setting. Blocking: worker threads only.
+    core::Result<KidsHome> kidsHome(KidsBand band, const core::CancelToken& cancel = {}) const;
+    // A category of the kids home (KidsShelf::params): its videos, all of them, in order.
+    core::Result<VideoPage> kidsCategory(const std::string& params, KidsBand band,
+                                          const core::CancelToken& cancel = {}) const;
+    core::Result<VideoPage> kidsSearch(const std::string& query, KidsBand band,
+                                       const core::CancelToken& cancel = {}) const;
+    core::Result<VideoPage> kidsSearchMore(const std::string& continuation, KidsBand band,
+                                           const core::CancelToken& cancel = {}) const;
+    // What plays next after a kids video: its related videos.
+    core::Result<NextReply> kidsNext(const std::string& videoId, KidsBand band,
+                                     const core::CancelToken& cancel = {}) const;
+    // A kids video's streams: the kids player, then the embedded one (the ordinary clients refuse "made for kids"
+    // videos), then the ordinary chain. The error carries YouTube's reason, as streams() does.
+    core::Result<Streams> kidsStreams(const std::string& videoId, int maxHeight, KidsBand band,
+                                      const core::CancelToken& cancel = {}) const;
     core::Result<std::string> accountName(const std::string& accessToken, const core::CancelToken& cancel = {}) const;
     // Where to report watching this video for the account (the TV client's player reply). `nonce`: the playback's
     // (playbackNonce), the same as in its reports. The request carries the TV player's own signature timestamp
@@ -131,7 +152,7 @@ private:
     // `json`: fields whose values are already JSON (arrays, objects)
     core::Result<std::string> post(const ClientProfile& profile, const char* endpoint, const Fields& fields,
                                    const std::string& accessToken, const core::CancelToken& cancel,
-                                   const Fields& json = {}) const;
+                                   const Fields& json = {}, const std::string* kidsAppInfo = nullptr) const;
     core::Result<std::string> get(const std::string& url, const std::string& userAgent,
                                   const core::CancelToken& cancel) const;
     std::string visitorData(const core::CancelToken& cancel) const;
