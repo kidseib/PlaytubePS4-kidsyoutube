@@ -22,6 +22,13 @@ function(playtube_add_ps4_pkg target)
     math(EXPR start "${length} - 2")
     string(SUBSTRING "${minor}" ${start} 2 minor)
     set(version "${major}.${minor}")
+    # the home screen's icon: the kids app shows YouTube Kids' (resources/ps4/kids), the others Playtube's; pic1 (the
+    # picture the console draws behind the selected app) stays Playtube's background for every build
+    set(icon "${CMAKE_SOURCE_DIR}/resources/ps4/sce_sys/icon0.png")
+    if(PLAYTUBE_KIDS)
+        set(icon "${CMAKE_SOURCE_DIR}/resources/ps4/kids/sce_sys/icon0.png")
+    endif()
+    set(picture "${CMAKE_SOURCE_DIR}/resources/ps4/sce_sys/pic1.png")
     set(sfo "${stage}/sce_sys/param.sfo")
     set(pkg "${stage}/${PLAYTUBE_APP_PKG}")
     set(files
@@ -48,8 +55,8 @@ function(playtube_add_ps4_pkg target)
         # the first malloc crashed on the console (CE-34878-0)
         COMMAND "${tools}/create-fself" "-in=$<TARGET_FILE:${target}>" "-out=${CMAKE_BINARY_DIR}/${target}.oelf"
             --eboot "eboot.bin" --paid 0x3800000000000035 --authinfo "${auth_info}"
-        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/resources/ps4/sce_sys/icon0.png"
-            "${CMAKE_SOURCE_DIR}/resources/ps4/sce_sys/pic1.png" sce_sys/
+        COMMAND ${CMAKE_COMMAND} -E copy "${icon}" sce_sys/icon0.png
+        COMMAND ${CMAKE_COMMAND} -E copy "${picture}" sce_sys/pic1.png
         COMMAND ${CMAKE_COMMAND} -E copy "${samples}/sce_sys/about/right.sprx" sce_sys/about/right.sprx
         COMMAND ${CMAKE_COMMAND} -E copy "${samples}/sce_module/libc.prx" "${samples}/sce_module/libSceFios2.prx" sce_module/
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/resources/fonts" resources/fonts
@@ -73,8 +80,7 @@ function(playtube_add_ps4_pkg target)
         COMMAND "${tools}/create-gp4" -out pkg.gp4 "--content-id=${PLAYTUBE_APP_CONTENT_ID}" --files "${files_arg}"
         COMMAND "${tools}/PkgTool.Core" pkg_build pkg.gp4 .
         WORKING_DIRECTORY "${stage}"
-        DEPENDS ${target} "${CMAKE_SOURCE_DIR}/resources/ps4/sce_sys/icon0.png"
-            "${CMAKE_SOURCE_DIR}/resources/ps4/sce_sys/pic1.png"
+        DEPENDS ${target} "${icon}" "${picture}"
         VERBATIM)
     add_custom_target(${target}_pkg ALL DEPENDS "${pkg}")
 endfunction()
