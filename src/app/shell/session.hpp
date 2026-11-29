@@ -115,7 +115,12 @@ public:
     void applyLogo();
 
     // Software update: where the latest release is asked for, and the newer one found (checked at start).
+#ifdef PLAYTUBE_KIDS
+    // the kids app has its own repository and package: Playtube's releases would install the other app
+    std::string updateUrl = "https://api.github.com/repos/kidseib/PlaytubePS4-kidsyoutube/releases/latest";
+#else
     std::string updateUrl = kLatestReleaseUrl;
+#endif
     std::optional<Release> update;
     bool updateChecked = false;
     // Asks GitHub once (again after a failure); `done` on the main thread afterwards.

@@ -7,6 +7,7 @@
 
 #include "app/kids.hpp"
 #include "app/settings.hpp"
+#include "core/file_io.hpp"
 #include "support/files.hpp"
 
 using namespace playtube;
@@ -111,6 +112,27 @@ TEST_CASE("the parent code: an explicit clear removes it") {
     CHECK(loadSettings(path).kidsPin.empty());
 }
 
+TEST_CASE("the kids mode's default is the build's: the kids app opens on it, the ordinary app does not") {
+    TempDir dir;
+    const std::string path = dir.path + "/settings.json";
+    // a settings file written before the kids mode existed: the build decides, the file cannot turn a kids app off
+    REQUIRE(core::writeFileAtomic(path, R"({"volume": 40, "maxHeight": 720})"));
+    const Settings loaded = loadSettings(path);
+    CHECK(loaded.kidsMode == Settings().kidsMode);
+    CHECK(loaded.volume == 40);
+    CHECK(loaded.maxHeight == 720);
+#ifdef PLAYTUBE_KIDS
+    CHECK(loaded.kidsMode);
+#else
+    CHECK_FALSE(loaded.kidsMode);
+#endif
+    // and once the file says so, it is what comes back
+    Settings off = loaded;
+    off.kidsMode = false;
+    REQUIRE(saveSettings(path, off));
+    CHECK_FALSE(loadSettings(path).kidsMode);
+}
+
 TEST_CASE("the content setting: each band round-trips through the settings") {
     for (const youtube::KidsBand band :
          {youtube::KidsBand::Preschool, youtube::KidsBand::Younger, youtube::KidsBand::Older}) {
@@ -153,6 +175,7 @@ TEST_CASE("the content setting: the band and the kids mode survive a save and a 
 
 TEST_CASE("the player's gates: an ordinary video shows the account's row") {
     Settings settings;
+    settings.kidsMode = false;  // the ordinary app's screen (the kids build's default is the kids mode's)
     PlayerGatesInput state;
     state.accountSignedIn = true;
     state.live = true;
@@ -198,6 +221,7 @@ TEST_CASE("the player's gates: an ordinary video shows the account's row") {
 
     // history is both the account's and the setting's
     Settings noHistory;
+    noHistory.kidsMode = false;
     noHistory.watchHistory = false;
     CHECK_FALSE(playerGates(noHistory, state).history);
     CHECK_FALSE(watchHistoryAllowed(noHistory, true));

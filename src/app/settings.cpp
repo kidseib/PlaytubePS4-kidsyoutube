@@ -99,7 +99,7 @@ Settings loadSettings(const std::string& path) {
     if (core::json::string(root, "logo") == "youtube") {
         settings.logo = "youtube";
     }
-    settings.kidsMode = core::json::boolean(root, "kidsMode", false);
+    settings.kidsMode = core::json::boolean(root, "kidsMode", settings.kidsMode);  // absent: this build's default
     settings.kidsBand = kidsBandId(core::json::string(root, "kidsBand"));
     // a damaged parent code is dropped (it would lock the kids mode behind nothing)
     const std::string pin = core::json::string(root, "kidsPin");

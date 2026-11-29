@@ -78,6 +78,10 @@ Playtube is not affiliated with Google or YouTube.
 It replaces an earlier Playtube installed with the same title id (`PLTB00000`): at the first start it takes over
 that version's sign-in and recent searches, and leaves its files as they are.
 
+The kids app is a separate package and installs **beside** it: `IV0001-PLTB00002_00-PLTB000020100000.pkg` (title id
+`PLTB00002`, `Playtube Kids`, its own `/data/PlaytubeKids`). Both can be on the console at once, each with its own
+settings, sign-in and watching progress.
+
 Before installing: back up your saves and settings, never power off the console while a package is installing,
 and prefer external storage for testing builds.
 
@@ -94,7 +98,8 @@ there; it goes to `/data/pkg`, then install it from GoldHEN â†’ Debug Settings â
 Linux (development): `cmake --preset linux-debug && cmake --build --preset linux-debug`, then
 `ctest --preset linux-debug` for the tests.
 PS4 package: `scripts/build-ps4.sh` (Docker, with the OpenOrbis toolchain and the PS4 libraries of the
-`deps` release).
+`deps` release). `PLAYTUBE_KIDS=1 scripts/build-ps4.sh` builds the kids package instead (it installs beside the
+ordinary one); `PLAYTUBE_DEV=1` builds the development app.
 
 ## Licence and source
 

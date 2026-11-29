@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the PS4 pkg in the pacbrew Docker image, with the dependency packages of scripts/ps4/deps.txt (from
 # build-deps/ when present, else the "deps" release). Output: dist/IV0001-PLTB00000_00-PLTB000000100000.pkg, the
-# release app; PLAYTUBE_DEV=1 builds the development app (dist/IV0001-PLTB00001_00-PLTB000010100000.pkg).
+# release app; PLAYTUBE_DEV=1 builds the development app (dist/IV0001-PLTB00001_00-PLTB000010100000.pkg),
+# PLAYTUBE_KIDS=1 the kids app (dist/IV0001-PLTB00002_00-PLTB000020100000.pkg), installed beside the release app.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="xfangfang/pacbrew:250221"
@@ -16,6 +17,7 @@ for pkg in \$(grep -v '^#' scripts/ps4/deps.txt); do
 done
 trap 'chown -R $(id -u):$(id -g) build/ps4' EXIT
 cmake --preset ps4-release -DPLAYTUBE_DEV=$([ "${PLAYTUBE_DEV:-0}" = 1 ] && echo ON || echo OFF) \
+    -DPLAYTUBE_KIDS=$([ "${PLAYTUBE_KIDS:-0}" = 1 ] && echo ON || echo OFF) \
     -DPLAYTUBE_START_LOOP=$([ "${PLAYTUBE_START_LOOP:-0}" = 1 ] && echo ON || echo OFF)
 cmake --build --preset ps4-release -j\$(nproc)
 "

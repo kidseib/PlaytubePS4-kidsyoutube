@@ -58,6 +58,9 @@ struct Shell {
     app::AppSession session{testHttp(), dir.path + "/settings.json", dir.path + "/account.json"};
     std::unique_ptr<ui::Application> application;
     Shell() {
+        // these are the ordinary app's screens, whichever app the build is (the kids app's start in the kids mode:
+        // kids_behavior_test and kids_screen tests set it themselves)
+        session.settings().kidsMode = false;
         youtube::Endpoints endpoints;
         endpoints.youtube = endpoints.suggest = endpoints.sponsor = endpoints.oauthRevoke = endpoints.dislikes =
             endpoints.stats = endpoints.dearrow = endpoints.dearrowThumbnails = youtube.baseUrl();

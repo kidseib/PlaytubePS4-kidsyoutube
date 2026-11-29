@@ -12,6 +12,9 @@
   SponsorBlock, no DeArrow, no queue.
 - Made-for-kids videos play: the kids player, then the embedded player, are tried before the other clients, which
   refuse those videos.
+- The kids mode has its own package for a console that keeps both apps: `PLAYTUBE_KIDS=1` builds `Playtube Kids`
+  (title id `PLTB00002`, its own `/data/PlaytubeKids`), which installs beside the ordinary Playtube, shares none of
+  its settings or sign-in, opens straight on the kids mode, and asks its own repository for updates.
 
 ## 1.2.0 (2026-11-21)
 

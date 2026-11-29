@@ -9,11 +9,16 @@ TEST_CASE("version matches the CMake project version") {
     CHECK(std::string(playtube::core::version()) == PLAYTUBE_PROJECT_VERSION);
 }
 
-TEST_CASE("the development app never uses the release app's id or folder") {
+TEST_CASE("the development app and the kids app never use the release app's id or folder") {
 #ifdef PLAYTUBE_DEV
     CHECK(std::string(playtube::core::titleId()) == "PLTB00001");
     CHECK(std::string(playtube::core::appFolder()) == "PlaytubeDev");
     CHECK(std::string(playtube::core::appTitle()) == "Playtube Dev");
+#elif defined(PLAYTUBE_KIDS)
+    // installed beside the release app (PLTB00000): its own package, its own data folder, nothing shared
+    CHECK(std::string(playtube::core::titleId()) == "PLTB00002");
+    CHECK(std::string(playtube::core::appFolder()) == "PlaytubeKids");
+    CHECK(std::string(playtube::core::appTitle()) == "Playtube Kids");
 #else
     CHECK(std::string(playtube::core::titleId()) == "PLTB00000");
     CHECK(std::string(playtube::core::appFolder()) == "Playtube");

@@ -313,11 +313,12 @@ int run(const Options& options) {
         }
         ui::translator().load(resources + "/i18n", uiLanguage);
         session.startYoutube(uiLanguage, endpoints);
-#ifdef PLAYTUBE_PS4
+#if defined(PLAYTUBE_PS4) && !defined(PLAYTUBE_KIDS)
         if (onlyProfile(consoleUser)) {
             session.importPrevious("/data/Playtube/config.json");  // the previous Playtube's settings, only read
         }
 #endif
+        // the kids app is its own app, with its own folder: it takes nothing of the other one's sign-in
         session.synchronous = testMode;
         if (testMode) {  // screenshots do not change with the time: 2026-10-17 19:45 UTC, shown at UTC+2
             session.fixedClock = 1792266300;
