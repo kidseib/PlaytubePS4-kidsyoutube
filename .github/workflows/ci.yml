@@ -50,11 +50,25 @@ jobs:
 
   ps4:
     runs-on: ubuntu-24.04
+    strategy:
+      # both apps the console can install: Playtube (PLTB00000) and Playtube Kids (PLTB00002, beside it)
+      matrix:
+        include:
+          - name: release
+            kids: "0"
+            artifact: playtube-ps4
+            pkg: dist/IV0001-PLTB00000_00-PLTB000000100000.pkg
+          - name: kids
+            kids: "1"
+            artifact: playtube-kids-ps4
+            pkg: dist/IV0001-PLTB00002_00-PLTB000020100000.pkg
+    name: ps4 (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
       - name: Package
-        run: scripts/build-ps4.sh
+        run: PLAYTUBE_KIDS=${{ matrix.kids }} scripts/build-ps4.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: playtube-ps4
-          path: dist/IV0001-PLTB00000_00-PLTB000000100000.pkg
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.pkg }}
+          if-no-files-found: error
