@@ -6,6 +6,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag the kids PS4 package is attached to (leave empty to only keep the artifact)
+        required: false
+        default: ""
 
 jobs:
   linux:
@@ -50,6 +55,8 @@ jobs:
 
   ps4:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # only the kids entry uses it, to attach its package to a release
     strategy:
       # both apps the console can install: Playtube (PLTB00000) and Playtube Kids (PLTB00002, beside it)
       matrix:
@@ -72,3 +79,11 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.pkg }}
           if-no-files-found: error
+      - name: Attach the kids package to the release
+        if: ${{ matrix.name == 'kids' && inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f "${{ matrix.pkg }}"
+          gh release upload "${{ inputs.release_tag }}" "${{ matrix.pkg }}" --clobber
+          gh release view "${{ inputs.release_tag }}" --json assets --jq '.assets[].name'
