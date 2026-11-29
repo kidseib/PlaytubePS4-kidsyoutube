@@ -17,9 +17,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(PLAYTUBE_DEV "Development app (PLTB00001, folder PlaytubeDev) installed beside the release app" OFF)
 option(PLAYTUBE_KIDS "Kids app (PLTB00002, folder PlaytubeKids) installed beside the release app" OFF)
-if(PLAYTUBE_DEV AND PLAYTUBE_KIDS)
-    message(FATAL_ERROR "PLAYTUBE_DEV and PLAYTUBE_KIDS are two different apps: build one or the other")
-endif()
+# The identity of every build, in one place: cmake/ps4_pkg.cmake writes it into param.sfo, pkg.gp4 and the pkg's file
+# name, and the app answers with the header generated from it (src/core/version.cpp), so a package cannot describe an
+# app other than the one it contains. The two options alone decide it, and both at once is an error (in the file).
+include(${CMAKE_SOURCE_DIR}/cmake/app_identity.cmake)
+playtube_app_identity()
+configure_file(${CMAKE_SOURCE_DIR}/cmake/app_identity.hpp.in ${CMAKE_BINARY_DIR}/generated/app_identity.hpp @ONLY)
+message(STATUS "app identity: \"${PLAYTUBE_APP_TITLE}\" ${PLAYTUBE_APP_TITLE_ID} ${PLAYTUBE_APP_CONTENT_ID}, data folder ${PLAYTUBE_APP_FOLDER}")
 # Diagnostic builds only (never a release): the app closes by itself a second after its first frame, so that a
 # script can start it again and again (to look for a crash that shows once in many starts).
 option(PLAYTUBE_START_LOOP "Diagnostic: close a second after the first frame" OFF)
@@ -80,7 +84,8 @@ add_library(playtube_base STATIC
     src/core/task.cpp
     src/core/utf.cpp
 )
-target_include_directories(playtube_base PUBLIC src)
+# src, plus ${CMAKE_BINARY_DIR}/generated (app_identity.hpp: the identity the package is built with)
+target_include_directories(playtube_base PUBLIC src ${CMAKE_BINARY_DIR}/generated)
 target_compile_definitions(playtube_base PRIVATE PLAYTUBE_VERSION="${PROJECT_VERSION}")
 if(PLATFORM_PS4)
     target_compile_definitions(playtube_base PUBLIC PLAYTUBE_PS4=1)
@@ -269,6 +274,13 @@ endif()
 if(PLAYTUBE_TESTS)
     enable_testing()
     add_subdirectory(tests)
+    # the package's metadata against what this build must be and against the header the app was compiled from:
+    # cmake/app_identity_test.cmake runs the same function cmake/ps4_pkg.cmake uses
+    add_test(NAME app_identity
+        COMMAND ${CMAKE_COMMAND}
+            "-DPLAYTUBE_DEV=${PLAYTUBE_DEV}" "-DPLAYTUBE_KIDS=${PLAYTUBE_KIDS}"
+            "-DPLAYTUBE_IDENTITY_HEADER=${CMAKE_BINARY_DIR}/generated/app_identity.hpp"
+            -P "${CMAKE_SOURCE_DIR}/cmake/app_identity_test.cmake")
 endif()
 
 if(PLAYTUBE_FUZZ)

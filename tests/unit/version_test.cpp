@@ -9,6 +9,12 @@ TEST_CASE("version matches the CMake project version") {
     CHECK(std::string(playtube::core::version()) == PLAYTUBE_PROJECT_VERSION);
 }
 
+TEST_CASE("the package's content id is built from the title id the package is made with") {
+    // the same two values cmake/app_identity.cmake writes into param.sfo and into the pkg's name
+    const std::string id = playtube::core::titleId();
+    CHECK(std::string(playtube::core::contentId()) == "IV0001-" + id + "_00-" + id + "0100000");
+}
+
 TEST_CASE("the development app and the kids app never use the release app's id or folder") {
 #ifdef PLAYTUBE_DEV
     CHECK(std::string(playtube::core::titleId()) == "PLTB00001");
