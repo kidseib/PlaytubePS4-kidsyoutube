@@ -65,15 +65,24 @@ jobs:
             kids: "0"
             artifact: playtube-ps4
             pkg: dist/IV0001-PLTB00000_00-PLTB000000100000.pkg
+            title_id: PLTB00000
+            other_id: PLTB00002
           - name: kids
             kids: "1"
             artifact: playtube-kids-ps4
             pkg: dist/IV0001-PLTB00002_00-PLTB000020100000.pkg
+            title_id: PLTB00002
+            other_id: PLTB00000
     name: ps4 (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
       - name: Package
         run: PLAYTUBE_KIDS=${{ matrix.kids }} scripts/build-ps4.sh
+      - name: The package carries this job's title id
+        run: |
+          test -f "${{ matrix.pkg }}"
+          grep -qa "${{ matrix.title_id }}" "${{ matrix.pkg }}"
+          ! grep -qa "${{ matrix.other_id }}" "${{ matrix.pkg }}"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
