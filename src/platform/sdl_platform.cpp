@@ -128,6 +128,16 @@ void shutdown() {
 }
 
 bool pollEvent(Event& out, std::uint32_t nowMs) {
+    // the second half of a stick direction change: the release went out with the SDL event that caused it
+    if (const auto ready = gTranslator.takePending()) {
+        out = *ready;
+        if (out.type == Event::Type::ActionDown) {
+            gRepeat.press(out.action, nowMs);
+        } else if (out.type == Event::Type::ActionUp) {
+            gRepeat.release(out.action);
+        }
+        return true;
+    }
     SDL_Event event;
     while (SDL_PollEvent(&event) != 0) {
         if (event.type == SDL_CONTROLLERDEVICEADDED) {

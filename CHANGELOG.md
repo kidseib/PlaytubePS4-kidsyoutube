@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: the left stick did not move around the app — only the D-pad did. It now navigates, one step per push, and
+  goes on repeating while it is held; it lets a direction go once the stick comes back near the centre, so it does not
+  fight the D-pad.
+
 ## 1.3.1 (2026-11-30)
 
 - Fixed: the update check could not read a release tag with a suffix, such as `v1.3.0-kids.2`, and so never offered a

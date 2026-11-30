@@ -1,8 +1,14 @@
 #include "platform/events.hpp"
 
+#include <cstdlib>
+
 namespace playtube::platform {
 
 namespace {
+
+// The left stick: a direction engages past 16000 and is let go under 8000, as for the triggers.
+constexpr int kStickPress = 16000;
+constexpr int kStickRelease = 8000;
 
 std::optional<Action> fromKey(SDL_Keycode key) {
     switch (key) {
@@ -89,6 +95,9 @@ Event actionEvent(Event::Type type, Action action) {
 }
 
 std::optional<Event> EventTranslator::translate(const SDL_Event& event) {
+    if (const auto ready = drain()) {
+        return ready;
+    }
     if (textMode_) {
         if (event.type == SDL_TEXTINPUT) {
             Event text;
@@ -128,16 +137,64 @@ std::optional<Event> EventTranslator::translate(const SDL_Event& event) {
     case SDL_CONTROLLERBUTTONUP:
         return make(Event::Type::ActionUp, fromButton(event.cbutton.button));
     case SDL_CONTROLLERAXISMOTION:
-        if (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) {
+        switch (event.caxis.axis) {
+        case SDL_CONTROLLER_AXIS_TRIGGERLEFT:
             return trigger(l2Down_, Action::L2, event.caxis.value);
-        }
-        if (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+        case SDL_CONTROLLER_AXIS_TRIGGERRIGHT:
             return trigger(r2Down_, Action::R2, event.caxis.value);
+        case SDL_CONTROLLER_AXIS_LEFTX:
+            stickX_ = event.caxis.value;
+            return stick();
+        case SDL_CONTROLLER_AXIS_LEFTY:
+            stickY_ = event.caxis.value;
+            return stick();
+        default:
+            return std::nullopt;
         }
-        return std::nullopt;
     default:
         return std::nullopt;
     }
+}
+
+std::optional<Event> EventTranslator::stick() {
+    const int ax = std::abs(stickX_);
+    const int ay = std::abs(stickY_);
+    if (stickAction_) {
+        // A held direction stays until its own axis comes back near the centre: rolling the stick diagonally does not
+        // flicker between two directions, and KeyRepeat goes on repeating it.
+        const bool horizontal = *stickAction_ == Action::Left || *stickAction_ == Action::Right;
+        if ((horizontal ? ax : ay) >= kStickRelease) {
+            return std::nullopt;
+        }
+        pending_.push_back(actionEvent(Event::Type::ActionUp, *stickAction_));
+        stickAction_.reset();
+    }
+    // The direction the stick points at now: its dominant axis, once past the press threshold (an exact diagonal, rare,
+    // counts as horizontal).
+    std::optional<Action> next;
+    if (ax >= kStickPress || ay >= kStickPress) {
+        if (ax >= ay) {
+            next = stickX_ < 0 ? Action::Left : Action::Right;
+        } else {
+            next = stickY_ < 0 ? Action::Up : Action::Down;
+        }
+    }
+    if (next) {
+        stickAction_ = next;
+        pending_.push_back(actionEvent(Event::Type::ActionDown, *next));
+    }
+    return drain();
+}
+
+std::optional<Event> EventTranslator::takePending() { return drain(); }
+
+std::optional<Event> EventTranslator::drain() {
+    if (pending_.empty()) {
+        return std::nullopt;
+    }
+    Event event = pending_.front();
+    pending_.pop_front();
+    return event;
 }
 
 std::optional<Event> EventTranslator::trigger(bool& down, Action action, int value) {
