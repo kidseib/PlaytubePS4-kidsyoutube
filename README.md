@@ -5,23 +5,60 @@
   </picture>
 </h1>
 
-<p align="center">A YouTube client for the PlayStation 4, for consoles running homebrew (GoldHEN).<br>
-No ads, sponsor segments skipped, your account if you want it.</p>
+<p align="center"><b>Playtube Kids</b> — YouTube Kids on the PlayStation 4, for consoles running homebrew (GoldHEN).<br>
+Its own app beside Playtube, its own videos and search, a parent code, and a related-videos rail the grown-up
+player doesn't have.</p>
 
 <p align="center">
-  <a href="https://github.com/LowganDev/PlaytubePS4/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/LowganDev/PlaytubePS4?label=release&color=0070d1"></a>
+  <a href="https://github.com/kidseib/PlaytubePS4-kidsyoutube/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/kidseib/PlaytubePS4-kidsyoutube?label=kids%20release&color=0070d1"></a>
   <img alt="PS4 with GoldHEN" src="https://img.shields.io/badge/PS4-GoldHEN-003791">
+  <img alt="Title id PLTB00002" src="https://img.shields.io/badge/title%20id-PLTB00002-c4302b">
   <img alt="14 languages" src="https://img.shields.io/badge/languages-14-c4302b">
   <a href="LICENSE"><img alt="Licence GPL-3.0" src="https://img.shields.io/badge/licence-GPL--3.0-blue"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/LowganDev/PlaytubePS4/releases/latest/download/IV0001-PLTB00000_00-PLTB000000100000.pkg"><img alt="Download for PS4" src="images/download.png" width="281"></a>
+  <a href="https://github.com/kidseib/PlaytubePS4-kidsyoutube/releases/latest/download/IV0001-PLTB00002_00-PLTB000020100000.pkg"><img alt="Download Playtube Kids for PS4" src="images/download.png" width="281"></a>
 </p>
 
-![Home](images/screens/home.jpg)
+<p align="center"><sub><code>IV0001-PLTB00002_00-PLTB000020100000.pkg</code> — 50.9 MiB, title id <code>PLTB00002</code>.
+Installs beside the ordinary Playtube, never over it.</sub></p>
 
-## Features
+![The kids home](images/screens/kids-home.jpg)
+
+## What this repository is
+
+This is the home of **Playtube Kids**: a fork of [LowganDev's Playtube](https://github.com/LowganDev/PlaytubePS4)
+that puts the children's app first. Playtube itself is a YouTube client for the PS4 — no ads, sponsor segments
+skipped, your account if you want it. The kids mode started as a setting inside that app; here it is its own
+package, its own title id and its own data folder, so a console can hold both apps at once and a child's watching
+never touches a grown-up's account, history or settings.
+
+The ordinary app is still built from this repository, unchanged and with its own package (`PLTB00000`), so fixes
+here can go both ways with upstream. What is new is on the kids side.
+
+## Playtube Kids
+
+- **YouTube Kids' own catalogue:** the home by shows and music, its search, and its content setting (Preschool,
+  Younger, Older) — not YouTube with a filter on top.
+- **A related-videos rail:** during a video, ↓ shows the bar, ↓ again opens **Related videos** over the picture.
+  ← / → browse it, **✕** plays the video under the focus, **↑** or **◯** closes it and the video carries on where
+  it was. The rail sits on its own surface so the titles stay readable over a bright cartoon.
+- **A parent code:** the settings stay behind it, so the content setting and the way out of kids mode are the
+  grown-ups' to change.
+- **Nothing of the account follows the children:** no history, no comments, no likes, no subscriptions. The kids
+  app has its own `/data/PlaytubeKids` (settings, each PS4 account's progress, `playtube.log`).
+- **Not a second-class citizen:** the same player, the same 1080p and live streams, the same controller-first
+  interface, 14 languages, and updates offered in its own settings.
+- **Its own build:** CI builds `PLTB00002` next to the ordinary package, refuses a package whose title id is not
+  the job's, and attaches the kids package to the release.
+
+![The related-videos rail](images/screens/kids-related.jpg)
+
+<sub>Both screenshots are the Linux build of the kids app against the test server, so the thumbnails there are
+stand-ins; the layout, the titles and the bar are the ones on the console.</sub>
+
+## The ordinary Playtube, same code
 
 - **No ads, no sponsors:** [SponsorBlock](https://sponsor.ajay.app) skips sponsors, self-promotion, reminders,
   intros and outros.
@@ -45,53 +82,43 @@ No ads, sponsor segments skipped, your account if you want it.</p>
 - **For the whole household:** one profile per PS4 account, 14 languages, an accent colour of your choice, a
   clock as the screensaver, and updates offered at the top of the settings and downloaded in one press.
 
-- **A kids mode:** the same app can show YouTube Kids instead of YouTube (Settings › Children › Kids mode), with
-  its own videos, its search and its content setting (Preschool, Younger, Older); a parent code keeps the grown-ups'
-  screen to yourself. Nothing of the account follows the children: no history, no comments, no likes.
-
-## Alternatives
-
-- The official YouTube PKG with the [yt_adskip_ps4](https://github.com/earthonion/yt_adskip_ps4) plugin by
-  earthonion: a GoldHEN plugin that skips the ads and the sponsored segments in YouTube's own app.
-
-## Screenshots
-
-![V2F's channel](images/screens/channel.jpg)
+![Home](images/screens/home.jpg)
 
 ![Settings](images/screens/settings.jpg)
 
-<sub>Screenshots from the Linux build. The home shows the latest videos of V2F, Feldup, Théorus, Underscore_ and
-POTATOZ.</sub>
+<sub>Screenshots of the ordinary app from the Linux build. The home shows the latest videos of V2F, Feldup,
+Théorus, Underscore_ and POTATOZ.</sub>
+
+## Alternatives
+
+- For the adult side, the official YouTube PKG with the [yt_adskip_ps4](https://github.com/earthonion/yt_adskip_ps4)
+  plugin by earthonion: a GoldHEN plugin that skips the ads and the sponsored segments in YouTube's own app.
 
 Playtube is not affiliated with Google or YouTube.
 
 ## Requirements
 
-- A PS4 with GoldHEN (the app is a homebrew package; the console's firmware and saves are not touched).
+- A PS4 with GoldHEN (both apps are homebrew packages; the console's firmware and saves are not touched).
 
 ## Installing
 
-1. Download `IV0001-PLTB00000_00-PLTB000000100000.pkg` with the button at the top, copy it to the console (USB
-   drive or FTP) and install it from GoldHEN → Debug Settings → Package Installer.
-2. Start Playtube from the home screen.
+1. Download `IV0001-PLTB00002_00-PLTB000020100000.pkg` with the button at the top, copy it to the console (USB
+   drive or FTP) and install it from GoldHEN → Debug Settings → Package Installer. It shows up as **Playtube
+   Kids**, beside the ordinary Playtube.
+2. The ordinary app, if you want it too, is `IV0001-PLTB00000_00-PLTB000000100000.pkg` from the same release or
+   from [upstream](https://github.com/LowganDev/PlaytubePS4/releases/latest): title id `PLTB00000`, which replaces
+   an earlier Playtube installed with that id and takes over its sign-in and recent searches at the first start.
 
-It replaces an earlier Playtube installed with the same title id (`PLTB00000`): at the first start it takes over
-that version's sign-in and recent searches, and leaves its files as they are.
-
-The kids app is a separate package and installs **beside** it: `IV0001-PLTB00002_00-PLTB000020100000.pkg` (title id
-`PLTB00002`, `Playtube Kids`, its own `/data/PlaytubeKids`). Both can be on the console at once, each with its own
-settings, sign-in and watching progress.
+The two packages are independent: different title ids (`PLTB00002` / `PLTB00000`), different data folders
+(`/data/PlaytubeKids` / `/data/Playtube`), each with its own settings, sign-in and watching progress.
 
 Before installing: back up your saves and settings, never power off the console while a package is installing,
 and prefer external storage for testing builds.
 
-The app keeps its settings in `/data/Playtube/` on the console (settings, each PS4 account's sign-in and watching
-progress in `users/`, and `playtube.log`).
-
 ## Updating
 
-From 1.0.0: Playtube shows a banner at the top of its settings when a newer version is published. Download it
-there; it goes to `/data/pkg`, then install it from GoldHEN → Debug Settings → Package Installer.
+Both apps show a banner at the top of their settings when a newer version of their own package is published.
+Download it there; it goes to `/data/pkg`, then install it from GoldHEN → Debug Settings → Package Installer.
 
 ## Building
 
@@ -104,4 +131,6 @@ ordinary one); `PLAYTUBE_DEV=1` builds the development app.
 ## Licence and source
 
 Playtube is free software under the GNU General Public License v3.0 (see [LICENSE](LICENSE)). It is built with
-third-party components under their own licences, listed in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+third-party components under their own licences, listed in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES). This fork
+keeps the same licence, and its history and its upstream live at
+[LowganDev/PlaytubePS4](https://github.com/LowganDev/PlaytubePS4).
