@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.2 (2026-11-30)
 
 - Fixed: the left stick did not move around the app — only the D-pad did. It now navigates, one step per push, and
   goes on repeating while it is held; it lets a direction go once the stick comes back near the centre, so it does not
