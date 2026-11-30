@@ -37,6 +37,25 @@ TEST_CASE("versions compare part by part; a v prefix is accepted") {
     CHECK_FALSE(app::newerVersion("garbage", "1.0.1"));
 }
 
+TEST_CASE("a tag's suffix, such as -kids.2, is not part of the version") {
+    // the release series this fork publishes: v1.3.1-kids.1 is version 1.3.1
+    CHECK(app::newerVersion("1.3.1-kids.1", "1.3.0"));
+    CHECK(app::newerVersion("v1.3.1-kids.1", "1.3.0"));
+    CHECK(app::newerVersion("1.3.1+build.7", "1.3.0"));
+    CHECK_FALSE(app::newerVersion("1.3.1-kids.9", "1.3.1"));  // the same version, another package of it
+    CHECK_FALSE(app::newerVersion("1.3.0-kids.3", "1.3.0"));
+    CHECK_FALSE(app::newerVersion("1.3.1-", "1.3.0"));  // a suffix with nothing in it is not a version
+    CHECK_FALSE(app::newerVersion("1.3.1-kids.1", "1.3.2"));
+
+    const auto release = app::parseLatestRelease(
+        R"({"tag_name":"v1.3.1-kids.1","assets":[{"name":"IV0001-PLTB00002_00-PLTB000020100000.pkg","size":53346304,"digest":"sha256:78e83699561cf5d67ae9060f475a4db86acde7c65e861e67a39598cbbbd66000","browser_download_url":"https://github.com/kidseib/PlaytubePS4-kidsyoutube/releases/download/v1.3.1-kids.1/IV0001-PLTB00002_00-PLTB000020100000.pkg"}]})");
+    REQUIRE(release.ok());
+    CHECK(release.value().version == "1.3.1");  // what the banner and the file name use
+    CHECK(app::newerVersion(release.value().version, "1.3.0"));
+    CHECK(app::packageFileName(release.value().version) == "Playtube-1.3.1.pkg");
+    CHECK(release.value().sha256 == "78e83699561cf5d67ae9060f475a4db86acde7c65e861e67a39598cbbbd66000");
+}
+
 TEST_CASE("the package's file name: Playtube-<version>.pkg, nothing that could leave the folder") {
     CHECK(app::packageFileName("2.0.0") == "Playtube-2.0.0.pkg");
     CHECK(app::packageFileName("../../x") == "Playtube-x.pkg");

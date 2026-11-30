@@ -22,6 +22,8 @@ namespace {
 
 core::Error bad(const char* what) { return core::makeError(core::ErrorKind::BadResponse, what); }
 
+// "1.3.1", "v1.3.1", "1.3.1-kids.2": the dotted numbers, then a tag's own suffix ("-kids.2", "+build.7") which is not part of
+// the version, is dropped. Anything else is not a version at all.
 std::vector<long> parts(std::string text) {
     if (!text.empty() && (text[0] == 'v' || text[0] == 'V')) {
         text.erase(0, 1);
@@ -29,7 +31,8 @@ std::vector<long> parts(std::string text) {
     std::vector<long> out;
     long value = 0;
     bool digit = false;
-    for (char c : text) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
         if (c >= '0' && c <= '9') {
             value = value * 10 + (c - '0');
             digit = true;
@@ -40,6 +43,8 @@ std::vector<long> parts(std::string text) {
             out.push_back(value);
             value = 0;
             digit = false;
+        } else if ((c == '-' || c == '+') && digit && i + 1 < text.size()) {
+            break;  // the numbers end here: "1.3.1" of "1.3.1-kids.2"
         } else {
             return {};
         }
@@ -74,6 +79,10 @@ core::Result<Release> parseLatestRelease(std::string_view text) {
     release.version = json::string(doc->root(), "tag_name");
     if (!release.version.empty() && (release.version[0] == 'v' || release.version[0] == 'V')) {
         release.version.erase(0, 1);
+    }
+    // "1.3.1-kids.2" is version 1.3.1 of a release series: the suffix says which package of it, not a newer version
+    if (const auto suffix = release.version.find_first_of("-+"); suffix != std::string::npos) {
+        release.version.erase(suffix);
     }
     if (parts(release.version).empty()) {
         return bad("a release without a version");

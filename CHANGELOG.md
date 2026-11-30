@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.3.1 (2026-11-30)
 
+- Fixed: the update check could not read a release tag with a suffix, such as `v1.3.0-kids.2`, and so never offered a
+  new release. A tag's suffix is now left out of the version: `v1.3.1-kids.1` is version 1.3.1.
 - L1 and R1 switch between the tabs, from anywhere on a tab screen (from upstream 1.2.1).
 - Fixed: on a PS4 Pro, Playtube filled only a quarter of the screen — the SDL2 build no longer sets the console up in
   3840x2160 (from upstream 1.2.1).
