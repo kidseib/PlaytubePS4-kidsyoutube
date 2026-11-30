@@ -250,5 +250,6 @@
   "kids.settings_heading": "어린이",
   "kids.title": "Kids",
   "kids.parents.pin_confirm": "코드 확인",
-  "kids.parents.pin_mismatch": "두 코드가 일치하지 않습니다."
+  "kids.parents.pin_mismatch": "두 코드가 일치하지 않습니다.",
+  "kids.related": "관련 동영상"
 }

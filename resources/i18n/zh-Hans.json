@@ -250,5 +250,6 @@
   "kids.settings_heading": "儿童",
   "kids.title": "Kids",
   "kids.parents.pin_confirm": "确认代码",
-  "kids.parents.pin_mismatch": "两次输入的代码不一致。"
+  "kids.parents.pin_mismatch": "两次输入的代码不一致。",
+  "kids.related": "相关视频"
 }

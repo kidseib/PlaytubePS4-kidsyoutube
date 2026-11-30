@@ -14,6 +14,7 @@
 
 #include "app/kids.hpp"
 #include "app/shell/autoplay.hpp"
+#include "app/shell/cards.hpp"
 #include "app/shell/chrome.hpp"
 #include "app/shell/clock.hpp"
 #include "app/shell/player_settings.hpp"
@@ -378,6 +379,20 @@ private:
         nextCountdown_ = nextTexts->add<ui::Label>("", bodyText());
         nextCountdown_->color = ui::theme().textSecondary;
 
+        // the kids mode's related videos: ↓ again from the bar's row opens them over the picture (← / → browse
+        // them, ✕ plays the focused one)
+        related_ = bottom->add<ui::Box>(ui::Axis::Column);
+        related_->width = ui::SizeSpec::fill();
+        related_->gap = kHeadingGap;
+        related_->visible = false;
+        auto* relatedHeading = related_->add<ui::Label>(ui::tr("kids.related"), bodyStrong());
+        relatedHeading->color = ui::theme().textSecondary;
+        relatedRow_ = related_->add<ui::HList>(videoCardSize(), ui::theme().cardGap);
+        relatedRow_->width = ui::SizeSpec::fill();
+        // room around the cards for the grown focused card and its glow, taken from the margins
+        relatedRow_->padding = ui::Insets::all(56);
+        relatedRow_->margin = ui::Insets::all(-56);
+
         // the bar, top to bottom: title, channel line, progress, times, icon row (no panel: the gradient under it)
         bar_ = bottom->add<ui::Box>(ui::Axis::Column);
         bar_->width = ui::SizeSpec::fill();
@@ -434,6 +449,9 @@ private:
         if (bar_->visible != shown) {
             bar_->visible = shown;
             shade_->visible = shown;
+            if (!shown && related_ != nullptr && related_->visible) {
+                related_->visible = false;  // the rail goes with the bar it was opened from
+            }
             markDirty();
         }
     }
@@ -602,6 +620,64 @@ private:
         if (ui::Application* app = ui::Application::current()) {
             app->showModal(std::move(modal), opener);
             setBarShown(false);
+        }
+    }
+
+    // ---- the kids mode's related videos
+
+    bool relatedFocused() const {
+        ui::Application* app = ui::Application::current();
+        const ui::View* focused = app != nullptr ? app->focus().focused() : nullptr;
+        return focused != nullptr && related_ != nullptr && related_->isAncestorOf(focused);
+    }
+
+    // ↓ again from the bar's row: the related videos of the one playing, over the picture, the first focused
+    void showRelated() {
+        if (relatedRow_ == nullptr || relatedVideos_.empty()) {
+            showBar();  // the page has not answered yet, or has no related video
+            return;
+        }
+        related_->visible = true;
+        showBar();
+        if (ui::Application* app = ui::Application::current()) {
+            if (ui::View* first = relatedRow_->focusEntry()) {
+                app->focus().focus(first);
+            }
+        }
+        markDirty();
+    }
+
+    // ◯ (or ↑): the rail goes and the focus comes back to the bar's row
+    void hideRelated() {
+        if (related_ != nullptr) {
+            related_->visible = false;
+        }
+        if (ui::Application* app = ui::Application::current()) {
+            app->focus().focus(pauseIcon_);
+        }
+        showBar();
+        markDirty();
+    }
+
+    // the chosen one: a new player on it (this one and its rail go)
+    void playRelated(const youtube::Video& video) {
+        AppSession* shared = &session_;
+        const std::string id = video.id;
+        related_->visible = false;
+        later([shared, id] {
+            if (ui::Application* app = ui::Application::current()) {
+                app->replaceTop(makePlayer(*shared, id));
+            }
+        });
+    }
+
+    // the page's related videos: the rail's cards in the kids mode (the ordinary app keeps them for autoplay alone)
+    void reloadRelated(const std::vector<youtube::Video>& related) {
+        relatedVideos_ = related;
+        relatedRow_->setSource(std::make_unique<VideosSource>(
+            relatedVideos_, [this](const youtube::Video& video) { playRelated(video); }, VideosSource::Action{}));
+        if (relatedVideos_.empty() && related_->visible) {
+            hideRelated();
         }
     }
 
@@ -1092,8 +1168,12 @@ private:
             togglePause();
             return true;
         });
-        bind(platform::Action::Left, "", [this] { return rowFocused() ? false : (seekBy(-1), true); });
-        bind(platform::Action::Right, "", [this] { return rowFocused() ? false : (seekBy(1), true); });
+        bind(platform::Action::Left, "", [this] {
+            return rowFocused() || relatedFocused() ? false : (seekBy(-1), true);
+        });
+        bind(platform::Action::Right, "", [this] {
+            return rowFocused() || relatedFocused() ? false : (seekBy(1), true);
+        });
         // with chapters: the previous / next one; else a minute back / on
         bind(platform::Action::L1, "", [this] {
             chapters_.empty() ? seekSeconds(-60) : seekChapter(-1);
@@ -1118,6 +1198,10 @@ private:
                 cancelNext();
                 return true;
             }
+            if (relatedFocused()) {
+                hideRelated();
+                return true;
+            }
             if (rowFocused()) {
                 leaveRow();
                 return true;
@@ -1127,7 +1211,17 @@ private:
     }
 
     bool upOrDown(int direction) {
+        if (relatedFocused()) {
+            if (direction < 0) {  // ↑: back to the bar's row
+                hideRelated();
+            }
+            return true;  // ← / → browse the rail, ✕ plays the focused card
+        }
         if (rowFocused()) {
+            if (direction > 0 && kidsPlayer(session_.settings())) {
+                showRelated();  // the kids mode: ↓ again shows the related videos over the picture
+                return true;
+            }
             showBar();  // one row: the focus stays in it
         } else if (shorts_) {
             nextShort(direction);
@@ -1383,6 +1477,9 @@ private:
         channelName_ = core::withoutEmoji(next.owner.name);
         channelAvatar_ = next.owner.avatar;
         refreshRow();
+        if (kidsPlayer(session_.settings())) {
+            reloadRelated(next.related);  // the rail under the bar's row
+        }
         if (!nextVideo_) {  // (else the playlist's next video)
             if (const youtube::Video* video =
                     nextToPlay(next.related, session_.settings().shorts, session_.played())) {
@@ -1739,6 +1836,9 @@ private:
     ui::ImageView* nextImage_ = nullptr;
     ui::Label* nextTitle_ = nullptr;
     ui::Label* nextCountdown_ = nullptr;
+    ui::Box* related_ = nullptr;       // the kids mode's related videos, over the picture
+    ui::HList* relatedRow_ = nullptr;  // its cards
+    std::vector<youtube::Video> relatedVideos_;
     ui::Box* row_ = nullptr;
     ui::IconButton* pauseIcon_ = nullptr;
     ui::IconButton* fromStartIcon_ = nullptr;

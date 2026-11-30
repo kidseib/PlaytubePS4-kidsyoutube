@@ -250,5 +250,6 @@
   "kids.settings_heading": "Děti",
   "kids.title": "Kids",
   "kids.parents.pin_confirm": "Potvrdit kód",
-  "kids.parents.pin_mismatch": "Kódy se neshodují."
+  "kids.parents.pin_mismatch": "Kódy se neshodují.",
+  "kids.related": "Podobná videa"
 }

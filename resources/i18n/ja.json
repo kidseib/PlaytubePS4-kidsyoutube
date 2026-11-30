@@ -250,5 +250,6 @@
   "kids.settings_heading": "子ども",
   "kids.title": "Kids",
   "kids.parents.pin_confirm": "コードを確認",
-  "kids.parents.pin_mismatch": "2つのコードが一致しません。"
+  "kids.parents.pin_mismatch": "2つのコードが一致しません。",
+  "kids.related": "関連動画"
 }

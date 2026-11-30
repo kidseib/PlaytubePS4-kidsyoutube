@@ -250,5 +250,6 @@
   "kids.mode": "Kids mode",
   "kids.settings_heading": "Children",
   "kids.parents.pin_confirm": "Confirm the code",
-  "kids.parents.pin_mismatch": "The two codes are not the same."
+  "kids.parents.pin_mismatch": "The two codes are not the same.",
+  "kids.related": "Related videos"
 }

@@ -250,5 +250,6 @@
   "kids.settings_heading": "Enfants",
   "kids.title": "Kids",
   "kids.parents.pin_confirm": "Confirmez le code",
-  "kids.parents.pin_mismatch": "Les deux codes ne sont pas identiques."
+  "kids.parents.pin_mismatch": "Les deux codes ne sont pas identiques.",
+  "kids.related": "Vidéos similaires"
 }

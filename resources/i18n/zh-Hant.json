@@ -250,5 +250,6 @@
   "kids.settings_heading": "兒童",
   "kids.title": "Kids",
   "kids.parents.pin_confirm": "確認代碼",
-  "kids.parents.pin_mismatch": "兩次輸入的代碼不一致。"
+  "kids.parents.pin_mismatch": "兩次輸入的代碼不一致。",
+  "kids.related": "相關影片"
 }

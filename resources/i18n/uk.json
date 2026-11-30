@@ -250,5 +250,6 @@
   "kids.settings_heading": "Діти",
   "kids.title": "Kids",
   "kids.parents.pin_confirm": "Повторіть код",
-  "kids.parents.pin_mismatch": "Коди не збігаються."
+  "kids.parents.pin_mismatch": "Коди не збігаються.",
+  "kids.related": "Схожі відео"
 }

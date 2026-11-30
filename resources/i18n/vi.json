@@ -250,5 +250,6 @@
   "kids.settings_heading": "Trẻ em",
   "kids.title": "Kids",
   "kids.parents.pin_confirm": "Xác nhận mã",
-  "kids.parents.pin_mismatch": "Hai mã không giống nhau."
+  "kids.parents.pin_mismatch": "Hai mã không giống nhau.",
+  "kids.related": "Video liên quan"
 }

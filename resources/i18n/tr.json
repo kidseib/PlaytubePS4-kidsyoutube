@@ -250,5 +250,6 @@
   "kids.settings_heading": "Çocuklar",
   "kids.title": "Kids",
   "kids.parents.pin_confirm": "Kodu doğrula",
-  "kids.parents.pin_mismatch": "İki kod aynı değil."
+  "kids.parents.pin_mismatch": "İki kod aynı değil.",
+  "kids.related": "Benzer videolar"
 }
