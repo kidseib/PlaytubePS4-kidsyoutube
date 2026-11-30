@@ -62,6 +62,26 @@ TEST_CASE("the package's file name: Playtube-<version>.pkg, nothing that could l
     CHECK(app::packageFileName("").empty());
 }
 
+TEST_CASE("the live response this repository returns: an update for 1.3.0, up to date for 1.3.1") {
+    // Captured unauthenticated on 2026-11-30 from
+    //   GET https://api.github.com/repos/kidseib/PlaytubePS4-kidsyoutube/releases/latest
+    // with the app's own headers (User-Agent: Playtube/<version>, Accept: application/vnd.github+json), byte for byte:
+    // 7934 bytes, sha256 1181a433fc405bff512cddec2e575819303df396214f487179d7e5c5b24e8e34. It is the whole release
+    // object (20 fields, its markdown body, author, uploader), not a body written for the test.
+    const auto release = app::parseLatestRelease(test::readFixture("github/kids_release_latest.json"));
+    REQUIRE(release.ok());
+    CHECK(release.value().version == "1.3.1");
+    CHECK(release.value().size == 53346304);
+    CHECK(release.value().sha256 == "6193e78d522043ad46f2b74fef360add9d203dfcb86dbdcfa550df902f53b4d4");
+    CHECK(release.value().packageUrl ==
+          "https://github.com/kidseib/PlaytubePS4-kidsyoutube/releases/download/v1.3.1-kids.1/"
+          "IV0001-PLTB00002_00-PLTB000020100000.pkg");
+    // the two builds that matter: the one it replaces, and itself
+    CHECK(app::newerVersion(release.value().version, "1.3.0"));
+    CHECK_FALSE(app::newerVersion(release.value().version, "1.3.1"));
+    CHECK(app::packageFileName(release.value().version) == "Playtube-1.3.1.pkg");
+}
+
 #include <cstdlib>
 #include <filesystem>
 
