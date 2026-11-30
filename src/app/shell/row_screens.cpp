@@ -34,6 +34,7 @@ public:
         content->gap = ui::theme().rowGap;
         column_ = content.get();
         auto* bar = column_->add<NavBar>(session_, tab);
+        bindTabKeys(*this, session_, tab);
         scroll_->setHeader(bar);
         setStart(bar->currentTab());
         rows_ = column_->add<ui::Box>(ui::Axis::Column);

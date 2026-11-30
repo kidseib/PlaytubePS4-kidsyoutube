@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- L1 and R1 switch between the tabs, from anywhere on a tab screen (from upstream 1.2.1).
+- Fixed: on a PS4 Pro, Playtube filled only a quarter of the screen — the SDL2 build no longer sets the console up in
+  3840x2160 (from upstream 1.2.1).
+- The log says whether the console is a Pro and what display mode, window and drawable the app got (from upstream
+  1.2.1).
+
 ## 1.3.0 (2026-11-29)
 
 - A kids mode (off by default, Settings › Children › Kids mode): Playtube shows YouTube Kids instead of YouTube on

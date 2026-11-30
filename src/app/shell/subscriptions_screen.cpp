@@ -27,6 +27,7 @@ public:
         column_->padding.bottom = 0;
         column_->gap = ui::theme().spacingL;
         auto* bar = column_->add<NavBar>(session_, Tab::Subscriptions);
+        bindTabKeys(*this, session_, Tab::Subscriptions);
         setStart(bar->currentTab());
         messages_ = column_->add<ui::Box>(ui::Axis::Column);
         if (!session_.account().signedIn()) {
