@@ -181,7 +181,15 @@ FakeYouTube::FakeYouTube() {
             core::json::field(core::json::field(root, "context"), "client"), "clientName");
         const std::string browseId = core::json::string(root, "browseId");
         std::string reply;
-        if (endpoint == "search" && core::json::string(root, "params") == "EgIQCQ==") {
+        // YouTube Kids' own surface (WEB_KIDS): its home, its category pages, its page of a video and its search
+        const bool kids = client == "WEB_KIDS";
+        if (kids && endpoint == "browse") {
+            reply = youtubeFixture("kids_home.json");
+        } else if (kids && endpoint == "next") {
+            reply = youtubeFixture("kids_next.json");
+        } else if (kids && endpoint == "search") {
+            reply = youtubeFixture("kids_search.json");
+        } else if (endpoint == "search" && core::json::string(root, "params") == "EgIQCQ==") {
             reply = youtubeFixture("search_shorts.json");  // the Shorts filter
         } else if (endpoint == "search") {
             reply = youtubeFixture(more ? "search_continuation.json" : "search.json");

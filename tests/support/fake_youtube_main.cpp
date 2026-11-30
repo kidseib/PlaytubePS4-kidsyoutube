@@ -31,6 +31,7 @@ int main(int argc, char** argv) {
     if (playable) {
         server.servePlayableMedia();
         server.setPlayer("VISIONOS", server.playerReply({137, 136, 135, 134, 140, 18}));
+        server.setPlayer("WEB_KIDS", server.playerReply({137, 136, 135, 134, 140, 18}));
     }
     if (!urlFile.empty()) {
         std::ofstream(urlFile) << server.baseUrl();

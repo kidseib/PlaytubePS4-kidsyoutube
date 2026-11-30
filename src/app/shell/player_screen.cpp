@@ -383,8 +383,12 @@ private:
         // them, ✕ plays the focused one)
         related_ = bottom->add<ui::Box>(ui::Axis::Column);
         related_->width = ui::SizeSpec::fill();
-        related_->gap = kHeadingGap;
+        related_->gap = 56;  // the focused card's glow stays off the heading
         related_->visible = false;
+        // its own surface, as "À suivre": the titles stay readable over a bright video
+        related_->background = ui::withAlpha(ui::theme().surfaceRaised, 0xF0);
+        related_->cornerRadius = ui::theme().radius;
+        related_->padding = ui::Insets::all(ui::theme().spacingM);
         auto* relatedHeading = related_->add<ui::Label>(ui::tr("kids.related"), bodyStrong());
         relatedHeading->color = ui::theme().textSecondary;
         relatedRow_ = related_->add<ui::HList>(videoCardSize(), ui::theme().cardGap);
