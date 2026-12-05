@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.4.0 (2026-12-05)
+
+Upstream 1.3.0 is merged here, adapted for the kids app; the kids features stay as they were.
+
+- Follow channels and keep a history on the console, without a Google account (upstream 1.3.0). The ordinary app
+  gets them; the kids app never follows, never keeps a history and never lists one, and its screens cannot reach the
+  Subscriptions or Library tabs.
+- A setup at the first launch (upstream 1.3.0): the language, the topics of the home and a few preferences, skipped
+  if wanted and run again from the settings. The kids app's setup has no Google account page and only offers the
+  choices that apply to children (quality, autoplay).
+- A video that was playing when the console went to a game or to rest mode starts again when you come back (upstream
+  1.3.0). It applies to the kids player too; the progress it resumes from is the same profile file as before.
+- After a crash, the app offers to report it at its next start, with a QR code to a ready-made GitHub issue (upstream
+  1.3.0). The kids app's report goes to this repository, never to the ordinary Playtube's.
+- The left stick moves in the menus and seeks in the player, like the arrows. The two implementations (this fork's
+  1.3.2 and upstream 1.3.0) are merged into one: upstream's thresholds and diagonal rule, plus a quick reversal that
+  follows the stick, and nothing pressed while a stick springs back.
+- An age-restricted video says so instead of failing silently (upstream 1.3.0).
+- Fixed: in a dialog, two buttons with long labels could go past its edge (upstream 1.3.0).
+- Fixed: on some firmware versions (reported on 6.72), Playtube showed in a quarter of the screen; the console's own
+  shaders are read in the order they list their inputs (upstream 1.2.2).
+- Everything of the kids app is unchanged: YouTube Kids' catalogue through WEB_KIDS, the content setting, the parent
+  code, the related-videos rail, `/data/PlaytubeKids`, the title id `PLTB00002` and its own update check.
+
 ## 1.3.2 (2026-11-30)
 
 - Fixed: the left stick did not move around the app — only the D-pad did. It now navigates, one step per push, and

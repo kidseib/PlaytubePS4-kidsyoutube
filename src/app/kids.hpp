@@ -69,4 +69,14 @@ bool watchHistoryAllowed(const Settings& settings, bool accountSignedIn);
 // Whether the player asks YouTube Kids for this video (its streams, its page, its related videos).
 bool kidsPlayer(const Settings& settings);
 
+// The first-launch setup's pages: the ordinary app's four (language, account, topics, choices), the kids app's two
+// (language, choices). The kids app never offers a Google account nor the home's topics, which do not apply to it.
+int setupPageCount(bool kidsMode);
+// The page's step from its place among the dots (0 for the ordinary setup; the kids setup's second page is "choices").
+int setupPageStep(bool kidsMode, int shown);
+// The step after / before `step` (`step` is a step, not a place among the dots). The kids setup never lands on the
+// account, topics or home pages.
+int setupNextStep(bool kidsMode, int step);
+int setupPreviousStep(bool kidsMode, int step);
+
 }  // namespace playtube::app

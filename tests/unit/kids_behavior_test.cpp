@@ -7,6 +7,8 @@
 
 #include "app/kids.hpp"
 #include "app/settings.hpp"
+#include "app/shell/session.hpp"
+#include "net/http.hpp"
 #include "core/file_io.hpp"
 #include "support/files.hpp"
 
@@ -203,7 +205,7 @@ TEST_CASE("the player's gates: an ordinary video shows the account's row") {
     CHECK_FALSE(anonymous.like);
     CHECK_FALSE(anonymous.dislike);
     CHECK_FALSE(anonymous.save);
-    CHECK_FALSE(anonymous.subscribe);
+    CHECK(anonymous.subscribe);  // signed out, the channel is followed on the console (upstream 1.3.0)
     CHECK_FALSE(anonymous.history);
     CHECK(anonymous.comments);  // comments and the queue are not the account's
     CHECK(anonymous.queue);
@@ -257,4 +259,40 @@ TEST_CASE("the player's gates: a video in the kids mode shows nothing of the acc
     CHECK_FALSE(out.comments);
     CHECK_FALSE(out.chat);
     CHECK_FALSE(out.history);
+}
+
+TEST_CASE("the kids mode keeps nothing of a child's watching, nor follows anything, in the console's library") {
+    app::AppSession session(net::HttpConfig{});
+    session.settings().kidsMode = true;
+    session.settings().localHistory = true;
+    youtube::Video video;
+    video.id = "abcdefghijk";
+    video.title = "A cartoon";
+    session.rememberWatched(video);
+    CHECK(session.library().watched().empty());
+    app::LocalChannel channel;
+    channel.id = "UCabcdefghijklmnopqrstuv";
+    channel.name = "A channel";
+    CHECK_FALSE(session.followLocally(channel, true));
+    CHECK(session.library().channels().empty());
+
+    // the ordinary app still keeps its console library
+    session.settings().kidsMode = false;
+    session.rememberWatched(video);
+    CHECK(session.library().watched().size() == 1);
+    CHECK(session.followLocally(channel, true));
+    CHECK(session.library().follows(channel.id));
+}
+
+TEST_CASE("the kids first-launch setup never offers a Google account nor the home's topics") {
+    CHECK(setupPageCount(false) == 4);
+    CHECK(setupPageCount(true) == 2);
+    CHECK(setupPageStep(false, 0) == 0);
+    CHECK(setupPageStep(false, 3) == 3);
+    CHECK(setupPageStep(true, 0) == 0);  // the language
+    CHECK(setupPageStep(true, 1) == 3);  // the choices, never the account (1) nor the topics (2)
+    CHECK(setupNextStep(true, 0) == 3);
+    CHECK(setupPreviousStep(true, 3) == 0);
+    CHECK(setupNextStep(false, 0) == 1);  // the ordinary app keeps its account page
+    CHECK(setupPreviousStep(false, 1) == 0);
 }

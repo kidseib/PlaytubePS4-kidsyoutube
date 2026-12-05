@@ -94,6 +94,19 @@ bool watchHistoryAllowed(const Settings& settings, bool accountSignedIn) {
 
 bool kidsPlayer(const Settings& settings) { return settings.kidsMode; }
 
+int setupPageCount(bool kidsMode) { return kidsMode ? 2 : 4; }
+
+int setupPageStep(bool kidsMode, int shown) {
+    if (!kidsMode) {
+        return shown;
+    }
+    return shown >= 1 ? 3 : 0;  // the kids setup: language, then the choices (the last page)
+}
+
+int setupNextStep(bool kidsMode, int step) { return kidsMode && step == 0 ? 3 : step + 1; }
+
+int setupPreviousStep(bool kidsMode, int step) { return kidsMode && step == 3 ? 0 : step - 1; }
+
 PlayerGates playerGates(const Settings& settings, const PlayerGatesInput& input) {
     const bool kids = settings.kidsMode;  // YouTube Kids: nothing of the account, the queue, the chat nor the comments
     const bool signedIn = input.accountSignedIn && !kids;
@@ -102,7 +115,8 @@ PlayerGates playerGates(const Settings& settings, const PlayerGatesInput& input)
     gates.like = signedIn;
     gates.dislike = signedIn;
     gates.save = signedIn;
-    gates.subscribe = signedIn && gates.channel;
+    // signed out, the channel is followed on the console only (upstream 1.3.0); the kids mode follows nothing
+    gates.subscribe = input.hasChannel && !kids;
     gates.chat = input.live && input.hasChat && !kids;
     gates.comments = !kids;
     gates.queue = input.queueSize > 0 && !kids;

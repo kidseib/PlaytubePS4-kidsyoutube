@@ -8,7 +8,7 @@ if(PLATFORM_PS4 AND NOT CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{OPENORBIS}/cmake/ps4.cmake" CACHE FILEPATH "")
 endif()
 
-project(Playtube VERSION 1.3.2 LANGUAGES C CXX)
+project(Playtube VERSION 1.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -80,6 +80,7 @@ add_library(playtube_base STATIC
     src/core/log.cpp
     src/core/result.cpp
     src/core/signals.cpp
+    src/core/crash_log.cpp
     src/core/strings.cpp
     src/core/task.cpp
     src/core/utf.cpp
@@ -123,6 +124,7 @@ add_library(playtube_platform STATIC
     src/platform/input.cpp
     src/platform/events.cpp
     src/platform/remote.cpp
+    src/platform/quad_order.cpp
     src/platform/language.cpp
     src/platform/sdl_platform.cpp
     src/render/canvas.cpp
@@ -132,6 +134,10 @@ if(PLATFORM_PS4)
         src/platform/ps4/present_ps4.cpp src/platform/ps4/text_input_ps4.cpp
         src/platform/ps4/remote_ps4.cpp)
     option(PLAYTUBE_GPU_PROBE "PS4: log GPU and firmware shader diagnostics at startup" OFF)
+    option(PLAYTUBE_REVERSED_ATTRIBUTES "PS4 test: the shader's attributes taken in the opposite order" OFF)
+    if(PLAYTUBE_REVERSED_ATTRIBUTES)
+        target_compile_definitions(playtube_platform PRIVATE PLAYTUBE_REVERSED_ATTRIBUTES=1)
+    endif()
     if(PLAYTUBE_GPU_PROBE)
         target_sources(playtube_platform PRIVATE src/platform/ps4/gpu_probe_ps4.cpp)
         target_compile_definitions(playtube_platform PRIVATE PLAYTUBE_GPU_PROBE=1)
@@ -168,8 +174,10 @@ add_library(playtube_ui STATIC
     src/ui/hints.cpp
     src/ui/application.cpp
     src/ui/nvg_backend.cpp
+    src/ui/qr_view.cpp
 )
 target_link_libraries(playtube_ui PUBLIC playtube_platform yyjson playtube_fribidi)
+target_link_libraries(playtube_ui PRIVATE qrcodegen)
 playtube_set_warnings(playtube_ui)
 
 # video playback: libmpv with its software renderer (no UI)
@@ -190,6 +198,7 @@ add_library(playtube_youtube STATIC
     src/youtube/client.cpp
     src/youtube/links.cpp
     src/youtube/parse.cpp
+    src/youtube/feed.cpp
     src/youtube/playback.cpp
     src/youtube/streams.cpp
     src/youtube/storyboard.cpp
@@ -204,6 +213,8 @@ add_library(playtube_core STATIC
     src/app/gallery.cpp
     src/app/settings.cpp
     src/app/update.cpp
+    src/app/local_library.cpp
+    src/app/crash_report.cpp
     src/app/profiles.cpp
     src/app/progress.cpp
     src/app/kids.cpp
@@ -215,6 +226,9 @@ add_library(playtube_core STATIC
     src/app/shell/comments_panel.cpp
     src/app/shell/autoplay.cpp
     src/app/shell/chrome.cpp
+    src/app/shell/setup_screen.cpp
+    src/app/shell/local_feed.cpp
+    src/app/shell/crash_dialog.cpp
     src/app/shell/clock.cpp
     src/app/shell/screensaver.cpp
     src/app/shell/trickplay_preview.cpp
@@ -285,7 +299,7 @@ endif()
 
 if(PLAYTUBE_FUZZ)
     enable_testing()
-    foreach(name url redact raster image youtube)
+    foreach(name url redact raster image youtube crash_log)
         add_executable(fuzz_${name} fuzz/fuzz_${name}.cpp)
         target_link_libraries(fuzz_${name} PRIVATE playtube_net playtube_render playtube_ui playtube_youtube)
         target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer)

@@ -19,11 +19,13 @@ struct Event {
 
 Event actionEvent(Event::Type type, Action action);
 
-// SDL event -> Playtube event. Stateful for the analog parts: the triggers (press past 16000, release under 8000) and
-// the left stick (its dominant axis past 16000 is a direction, let go under 8000, so it does not chatter at the edge).
-// Changing direction takes two events, the old direction released and the new one pressed; takePending() hands over
-// the second when one SDL event could only carry the first.
-// System key repeat is ignored: KeyRepeat does it the same way on every device.
+// SDL event -> Playtube event. Stateful for the analog triggers (press past 16000, release under 8000) and for the
+// left stick, which presses Up / Down / Left / Right as the d-pad does: a direction is pressed past half the stick's
+// range and released under a third; near a diagonal the direction held stays until the other axis is clearly the
+// stronger (no diagonals, no flicker); after a let-go nothing is pressed before the stick has been near the centre,
+// except for a reversal (the stick pushed the other way at once), which follows the stick. One SDL event can give two
+// events (a release then a press); takePending() hands over the second. The right stick does nothing. System key
+// repeat is ignored: KeyRepeat does it the same way on every device.
 class EventTranslator {
 public:
     std::optional<Event> translate(const SDL_Event& event);
@@ -40,7 +42,8 @@ private:
     bool r2Down_ = false;
     int stickX_ = 0;
     int stickY_ = 0;
-    std::optional<Action> stickAction_;  // the direction the stick holds, until its axis comes back near the centre
+    std::optional<Action> stickHeld_;  // the direction the stick holds, until its axis comes back near the centre
+    bool stickArmed_ = true;           // false from a let-go until the stick has been near the centre
     std::deque<Event> pending_;
     bool textMode_ = false;
 

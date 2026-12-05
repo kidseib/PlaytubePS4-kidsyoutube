@@ -6,10 +6,6 @@ namespace playtube::platform {
 
 namespace {
 
-// The left stick: a direction engages past 16000 and is let go under 8000, as for the triggers.
-constexpr int kStickPress = 16000;
-constexpr int kStickRelease = 8000;
-
 std::optional<Action> fromKey(SDL_Keycode key) {
     switch (key) {
     case SDLK_UP:
@@ -156,32 +152,52 @@ std::optional<Event> EventTranslator::translate(const SDL_Event& event) {
     }
 }
 
+// The left stick as the d-pad: its dominant axis presses a direction past half its range and lets it go under a
+// third (upstream's thresholds, which survived a console), so it neither chatters at the edge nor fights the D-pad.
 std::optional<Event> EventTranslator::stick() {
+    constexpr int kPress = 16384;    // half the range
+    constexpr int kRelease = 10923;  // a third
+    constexpr int kSwitch = 8192;    // how much stronger the other axis must be to take over: a quarter
     const int ax = std::abs(stickX_);
     const int ay = std::abs(stickY_);
-    if (stickAction_) {
-        // A held direction stays until its own axis comes back near the centre: rolling the stick diagonally does not
-        // flicker between two directions, and KeyRepeat goes on repeating it.
-        const bool horizontal = *stickAction_ == Action::Left || *stickAction_ == Action::Right;
-        if ((horizontal ? ax : ay) >= kStickRelease) {
-            return std::nullopt;
+    const bool horizontal = ax >= ay;  // an exact diagonal (rare) counts as horizontal
+    const int strength = horizontal ? ax : ay;
+    const Action towards = horizontal ? (stickX_ < 0 ? Action::Left : Action::Right)
+                                      : (stickY_ < 0 ? Action::Up : Action::Down);
+    bool reversed = false;
+    if (stickHeld_) {
+        const bool heldHorizontal = *stickHeld_ == Action::Left || *stickHeld_ == Action::Right;
+        const int own = *stickHeld_ == Action::Left    ? -stickX_
+                        : *stickHeld_ == Action::Right ? stickX_
+                        : *stickHeld_ == Action::Up    ? -stickY_
+                                                       : stickY_;
+        const int other = heldHorizontal ? ay : ax;
+        if (own < kRelease) {
+            // A reversal is unambiguous (a stick springing back does not cross the centre past the press threshold):
+            // the direction pressed the other way is followed at once.
+            const bool opposite = (*stickHeld_ == Action::Left && towards == Action::Right) ||
+                                  (*stickHeld_ == Action::Right && towards == Action::Left) ||
+                                  (*stickHeld_ == Action::Up && towards == Action::Down) ||
+                                  (*stickHeld_ == Action::Down && towards == Action::Up);
+            reversed = opposite && strength > kPress;
+            // Let go otherwise: the two axes of a stick springing back do not arrive together, so the one still out
+            // must not press on its way home. Nothing is pressed again before the stick has been near the centre.
+            pending_.push_back(actionEvent(Event::Type::ActionUp, *stickHeld_));
+            stickHeld_.reset();
+            stickArmed_ = false;
+        } else if (other > own + kSwitch) {
+            // turned to another direction while pushed: that one takes over (released, then pressed)
+            pending_.push_back(actionEvent(Event::Type::ActionUp, *stickHeld_));
+            stickHeld_.reset();
         }
-        pending_.push_back(actionEvent(Event::Type::ActionUp, *stickAction_));
-        stickAction_.reset();
+        // else: held for as long as its own axis stays pushed, so a stick near a diagonal does not flicker
     }
-    // The direction the stick points at now: its dominant axis, once past the press threshold (an exact diagonal, rare,
-    // counts as horizontal).
-    std::optional<Action> next;
-    if (ax >= kStickPress || ay >= kStickPress) {
-        if (ax >= ay) {
-            next = stickX_ < 0 ? Action::Left : Action::Right;
-        } else {
-            next = stickY_ < 0 ? Action::Up : Action::Down;
-        }
+    if (strength < kPress) {
+        stickArmed_ = true;
     }
-    if (next) {
-        stickAction_ = next;
-        pending_.push_back(actionEvent(Event::Type::ActionDown, *next));
+    if (!stickHeld_ && (stickArmed_ || reversed) && strength > kPress) {
+        stickHeld_ = towards;
+        pending_.push_back(actionEvent(Event::Type::ActionDown, towards));
     }
     return drain();
 }
