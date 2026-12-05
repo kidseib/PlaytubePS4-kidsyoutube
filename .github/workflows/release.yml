@@ -1,0 +1,102 @@
+# Publishing: a tag on main (v1.4.0-kids.1, …) builds both PS4 packages, prints their SHA256 checksums, and creates
+# the GitHub release with the tag's changelog section and both packages attached under their own title ids.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to publish (must already exist)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    strategy:
+      # both apps the console can install: Playtube (PLTB00000) and Playtube Kids (PLTB00002, beside it)
+      matrix:
+        include:
+          - name: kids
+            kids: "1"
+            artifact: playtube-kids-ps4
+            pkg: IV0001-PLTB00002_00-PLTB000020100000.pkg
+            title_id: PLTB00002
+            other_id: PLTB00000
+          - name: release
+            kids: "0"
+            artifact: playtube-ps4
+            pkg: IV0001-PLTB00000_00-PLTB000000100000.pkg
+            title_id: PLTB00000
+            other_id: PLTB00002
+    name: package (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the package
+        run: PLAYTUBE_KIDS=${{ matrix.kids }} scripts/build-ps4.sh
+      - name: The package carries this job's title id
+        run: |
+          test -f "dist/${{ matrix.pkg }}"
+          grep -qa "${{ matrix.title_id }}" "dist/${{ matrix.pkg }}"
+          ! grep -qa "${{ matrix.other_id }}" "dist/${{ matrix.pkg }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.pkg }}
+          if-no-files-found: error
+
+  publish:
+    needs: packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum *.pkg | tee SHA256SUMS
+      - name: Release notes from the changelog
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          version="${version%%-*}"
+          {
+            echo "Automated verification: both packages built and carry their own title id (\`PLTB00000\` for the"
+            echo "ordinary app, \`PLTB00002\` for the kids app); the Linux tests, the UI screenshots and the package"
+            echo "metadata check passed in CI. Not yet verified: installation and play on a physical PS4."
+            echo
+            awk -v v="## ${version}" 'index($0, v) == 1 {on = 1; print; next} on && /^## / {exit} on' CHANGELOG.md
+            echo
+            echo "### Checksums"
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+            echo
+            echo "The kids package (\`IV0001-PLTB00002_00-PLTB000020100000.pkg\`) installs beside the ordinary Playtube;"
+            echo "their data folders and updates are independent."
+          } > release-notes.md
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          # a tag may already have a release (or a push run and a dispatch may race): make this idempotent
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.pkg dist/SHA256SUMS --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" dist/*.pkg dist/SHA256SUMS \
+              --title "$TAG" --notes-file release-notes.md --verify-tag
+          fi
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort
+          (cd dist && sha256sum -c SHA256SUMS)

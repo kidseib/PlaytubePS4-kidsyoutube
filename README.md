@@ -46,6 +46,12 @@ here can go both ways with upstream. What is new is on the kids side.
   it was. The rail sits on its own surface so the titles stay readable over a bright cartoon.
 - **A parent code:** the settings stay behind it, so the content setting and the way out of kids mode are the
   grown-ups' to change.
+- **A first-launch setup for the kids app:** the language, the video quality and autoplay, and nothing else — no
+  Google account, no home topics, no grown-up preferences.
+- **Picks up where it was:** a video that was playing when the console went to a game or to rest mode starts again
+  when you come back, and a video left half-watched resumes from where it stopped.
+- **A crash report that goes to the right place:** after a crash, the kids app offers a QR code to a ready-made
+  issue on this repository, never on the ordinary Playtube's.
 - **Nothing of the account follows the children:** no history, no comments, no likes, no subscriptions. The kids
   app has its own `/data/PlaytubeKids` (settings, each PS4 account's progress, `playtube.log`).
 - **Not a second-class citizen:** the same player, the same 1080p and live streams, the same controller-first
@@ -74,6 +80,9 @@ stand-ins; the layout, the titles and the bar are the ones on the console.</sub>
 - **Your account, if you want it:** sign in with a code on your phone for your recommendations, subscriptions,
   history, watch later and playlists; like, subscribe, save; what you watch goes into your YouTube history (a
   setting turns it off).
+- **Or no account at all:** follow channels and keep a history on the console only, tied to no Google account
+  (from upstream 1.3.0). None of that exists in the kids app.
+- **Or no account at all:** follow channels and keep a history on the console only, tied to no Google account.
 - **Live chat** beside a live stream, and **comments** beside a video, with dislike counts from
   [Return YouTube Dislike](https://returnyoutubedislike.com).
 - **Shorts only when you want them:** a setting hides them everywhere but in search.
@@ -88,6 +97,12 @@ stand-ins; the layout, the titles and the bar are the ones on the console.</sub>
 
 <sub>Screenshots of the ordinary app from the Linux build. The home shows the latest videos of V2F, Feldup,
 Théorus, Underscore_ and POTATOZ.</sub>
+
+## Keeping up with upstream
+
+Upstream releases are merged into `main`, with the kids features re-checked after each merge (gates, setup, crash
+reports, updates, package identity). The steps and the files that conflict every time are in
+[docs/SYNCING.md](docs/SYNCING.md). `main` is the authoritative branch; releases are tagged on it.
 
 ## Alternatives
 
