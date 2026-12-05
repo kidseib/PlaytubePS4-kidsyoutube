@@ -18,10 +18,10 @@ player doesn't have.</p>
 </p>
 
 <p align="center">
-  <a href="https://github.com/kidseib/PlaytubePS4-kidsyoutube/releases/latest/download/IV0001-PLTB00002_00-PLTB000020100000.pkg"><img alt="Download Playtube Kids for PS4" src="images/download.png" width="281"></a>
+  <a href="https://github.com/kidseib/PlaytubePS4-kidsyoutube/releases/latest/download/Playtube-Kids.pkg"><img alt="Download Playtube Kids for PS4" src="images/download.png" width="281"></a>
 </p>
 
-<p align="center"><sub><code>IV0001-PLTB00002_00-PLTB000020100000.pkg</code> — 50.9 MiB, title id <code>PLTB00002</code>.
+<p align="center"><sub><code>Playtube-Kids.pkg</code> — 51.2 MiB, title id <code>PLTB00002</code>.
 Installs beside the ordinary Playtube, never over it.</sub></p>
 
 ![The kids home](images/screens/kids-home.jpg)
@@ -117,10 +117,10 @@ Playtube is not affiliated with Google or YouTube.
 
 ## Installing
 
-1. Download `IV0001-PLTB00002_00-PLTB000020100000.pkg` with the button at the top, copy it to the console (USB
+1. Download `Playtube-Kids.pkg` with the button at the top, copy it to the console (USB
    drive or FTP) and install it from GoldHEN → Debug Settings → Package Installer. It shows up as **Playtube
    Kids**, beside the ordinary Playtube.
-2. The ordinary app, if you want it too, is `IV0001-PLTB00000_00-PLTB000000100000.pkg` from the same release or
+2. The ordinary app, if you want it too, is `Playtube.pkg` from the same release or
    from [upstream](https://github.com/LowganDev/PlaytubePS4/releases/latest): title id `PLTB00000`, which replaces
    an earlier Playtube installed with that id and takes over its sign-in and recent searches at the first start.
 

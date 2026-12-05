@@ -60,10 +60,17 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Short, stable package names
+        # the console reads the content id from inside the package; the file name is ours to choose. A stable name
+        # keeps the README's releases/latest/download links working from one release to the next.
+        run: |
+          mv dist/IV0001-PLTB00002_00-PLTB000020100000.pkg dist/Playtube-Kids.pkg
+          mv dist/IV0001-PLTB00000_00-PLTB000000100000.pkg dist/Playtube.pkg
+          ls -l dist
       - name: Checksums
         run: |
           cd dist
-          sha256sum *.pkg | tee SHA256SUMS
+          sha256sum Playtube-Kids.pkg Playtube.pkg | tee SHA256SUMS
       - name: Release notes from the changelog
         env:
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
@@ -82,8 +89,10 @@ jobs:
             cat dist/SHA256SUMS
             echo '```'
             echo
-            echo "The kids package (\`IV0001-PLTB00002_00-PLTB000020100000.pkg\`) installs beside the ordinary Playtube;"
-            echo "their data folders and updates are independent."
+            echo "\`Playtube-Kids.pkg\` (content id \`IV0001-PLTB00002_00-PLTB000020100000\`) installs beside the"
+            echo "ordinary Playtube (\`Playtube.pkg\`, \`IV0001-PLTB00000_00-PLTB000000100000\`); their data folders and"
+            echo "updates are independent. The console reads the content id from inside the package, so the file name can be"
+            echo "changed to anything (a simpler name for a USB stick, for instance)."
           } > release-notes.md
       - name: Publish the release
         env:
@@ -92,10 +101,15 @@ jobs:
         run: |
           # a tag may already have a release (or a push run and a dispatch may race): make this idempotent
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.pkg dist/SHA256SUMS --clobber
+            # the content-id names of earlier uploads are gone from this workflow: drop them
+            for old in IV0001-PLTB00000_00-PLTB000000100000.pkg IV0001-PLTB00002_00-PLTB000020100000.pkg; do
+              gh release delete-asset "$TAG" "$old" --yes || true
+            done
+            # the kids package first: the app's update check takes the first .pkg of this repository's release
+            gh release upload "$TAG" dist/Playtube-Kids.pkg dist/Playtube.pkg dist/SHA256SUMS --clobber
             gh release edit "$TAG" --notes-file release-notes.md
           else
-            gh release create "$TAG" dist/*.pkg dist/SHA256SUMS \
+            gh release create "$TAG" dist/Playtube-Kids.pkg dist/Playtube.pkg dist/SHA256SUMS \
               --title "$TAG" --notes-file release-notes.md --verify-tag
           fi
           gh release view "$TAG" --json assets --jq '.assets[].name' | sort
