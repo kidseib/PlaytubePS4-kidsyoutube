@@ -34,12 +34,19 @@ These files have conflicted on every merge so far. Resolve them the same way eac
 | File | What to keep |
 | --- | --- |
 | `CHANGELOG.md` | upstream's entries, then this fork's own entry for the release (kids first, upstream changes marked) |
-| `CMakeLists.txt` | upstream's sources/options **and** `PLAYTUBE_KIDS`, `cmake/app_identity.cmake` and the kids sources |
+| `CMakeLists.txt` | upstream's sources/options **and** `PLAYTUBE_KIDS`, `cmake/app_identity.cmake` and the kids sources; bump the version here and in the new CHANGELOG entry together |
+| `README.md` | the kids title and sections, the latest language count, and upstream's ordinary-app notes |
 | `scripts/build-ps4.sh` | every option: `PLAYTUBE_KIDS`, `PLAYTUBE_START_LOOP`, upstream's test options |
 | `THIRD_PARTY_LICENSES` | upstream's (it describes the actual PS4 patches); add any licence this fork adds |
 | `src/platform/events.*`, `sdl_platform.cpp` | one left-stick translator: upstream's thresholds and diagonal rule, plus the reversal handling and `takePending()` (see the tests) |
-| `src/app/shell/player_screen.cpp` | the `PlayerGates` calls, never raw `signedIn`/`channel` checks |
+| `src/youtube/parse.hpp` | upstream's new parsers **and** the three `parseKids*` declarations |
+| `src/app/shell/player_screen.cpp` | the `PlayerGates` calls, never raw `signedIn`/`channel` checks; the kids related rail level next to the upstream suggestions/timeline levels; downloads never in kids mode |
+| `src/app/shell/screens.hpp` | upstream's `SettingsPage` declarations **and** `KidsTab` / `makeKids` / `openKids` |
+| `src/app/shell/settings_screen.cpp` | upstream's six category pages **and** the kids mode row (in Home and videos) |
 | `src/app/shell/setup_screen.cpp` | the kids app's two-page setup (`app/kids.cpp`'s `setupPageCount` family) |
+| `tests/support/shell_harness.hpp` | the fork's `until()` helper **and** upstream's test helpers |
+| `tests/unit/crash_report_test.cpp` | the fork's tracker URL under `PLAYTUBE_KIDS` **and** upstream's report assertions |
+| `tests/unit/settings_categories_test.cpp` | add `kids.mode` to the rows expected on the settings pages |
 | `tests/ui/shell.script` | count the settings rows again (focus starts on Accent): the licences row is the last one |
 | `tests/ui/references/**` | only the screens that legitimately changed; regenerate with `scripts/update-ui-refs.sh` and look at the images |
 
@@ -52,8 +59,12 @@ Upstream adds features that assume an ordinary YouTube account. Each of these mu
 
 1. **Gates**: `playerGates()` in `src/app/kids.cpp` returns no like/dislike/save/subscribe/queue/comments/chat/channel
    in kids mode, and `watchHistoryAllowed()` is always false there. New account actions go through the gates.
-2. **Console library**: `AppSession::rememberWatched()` and `followLocally()` do nothing in kids mode. Any new
-   local-data feature (history, subscriptions, playlists, "continue watching") must be refused the same way.
+2. **Console library and local data**: `AppSession::rememberWatched()`, `followLocally()`, `noteSubscriptionsFeed()`
+   and `refreshLocalNews()` do nothing in kids mode. Any new local-data feature (history, subscriptions, playlists,
+   "continue watching", downloads, news dots) must be refused the same way. Downloads are hidden by
+   `PlayerGates::download` and refused by `PlayerScreen::download()`. `makeTab()` and `makeSettingsPage()` redirect
+   to `makeKids()` in kids mode, so no ordinary tab (Subscriptions, Channels, Library, Downloads, Settings) is
+   reachable.
 3. **Setup**: the kids app has no Google account page and no home topics; `setupPageCount(true) == 2` and the next
    step after the language is the choices page.
 4. **Crash reports** go to this repository (`kidseib/PlaytubePS4-kidsyoutube`), never to upstream's tracker.
@@ -62,8 +73,9 @@ Upstream adds features that assume an ordinary YouTube account. Each of these mu
 6. **Identity**: `PLTB00002`, `/data/PlaytubeKids`, its own icon; `cmake/app_identity_test.cmake` fails the build
    if a package's metadata and the app disagree.
 7. **Playback**: the kids player asks `WEB_KIDS` for the home, search, next and streams (then the embedded player,
-   then the ordinary chain); the related rail uses `kidsNext()`. New playback paths (resume, autoplay, queue) must
-   not reach the ordinary feeds in kids mode.
+   then the ordinary chain); the related rail uses `kidsNext()`. New playback paths (resume, autoplay, queue,
+   suggestions, downloaded files) must not reach the ordinary feeds in kids mode. Down from the bar's row opens the
+   kids related rail, never the ordinary suggestions. Timeline focus (upstream 1.7.0) stays available in kids mode.
 8. **No account**: the kids app never signs in, never imports the other app's sign-in, and never exposes
    subscriptions, history, comments, likes or chat, even when the package's settings are copied around.
 

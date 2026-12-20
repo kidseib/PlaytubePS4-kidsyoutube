@@ -9,7 +9,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "app/downloads.hpp"
 #include "app/local_library.hpp"
+#include "app/news.hpp"
 #include "app/progress.hpp"
 #include "app/settings.hpp"
 #include "app/update.hpp"
@@ -28,6 +30,13 @@ struct YoutubeLocale {
     std::string gl;
 };
 YoutubeLocale youtubeLocale(const std::string& uiLanguage);
+
+// An update's package being downloaded from the settings: its progress, then ready to install.
+struct UpdateProgress {
+    bool downloading = false;
+    int percent = 0;
+    bool ready = false;  // the package is in /data/pkg
+};
 
 // What the screens share: the HTTP client, settings.json, YouTube and the account. Main thread, except
 // fetchImage(), youtube(), auth() and signedIn() (any thread).
@@ -82,6 +91,7 @@ public:
     std::function<void(const std::string& tag)> applyLanguage;
     std::string languageAtStart;  // settings().language when the app started (the UI's language until a restart)
     std::string noticesFile;      // THIRD_PARTY_LICENSES: copyright lines, credits, where the sources are
+    std::string changelogFile;    // CHANGELOG.md: what each version brought (Nouveautés)
     std::string licensesDir;      // resources/licenses: the manifest and the licence texts
 
     bool synchronous = false;  // test mode: network jobs run inline (deterministic screenshots)
@@ -119,6 +129,19 @@ public:
     // library.json; in memory until setLibraryFile).
     LocalLibrary& library() { return library_; }
     void setLibraryFile(const std::string& path) { library_ = LocalLibrary(path); }
+    // What is new in the subscriptions since the last visit of their tab (the dots), per profile (its news.json).
+    // (main thread; what was noted for an account that is no longer the one signed in is forgotten first)
+    NewsTracker& news();
+    void setNewsFile(const std::string& path) {
+        news_ = NewsTracker(path);
+        newsSignedIn_.reset();
+    }
+    // The subscriptions' videos as just read, on the main thread: noted, and the tabs' dots drawn again.
+    void noteSubscriptionsFeed(const youtube::VideoPage& page, bool signedIn);
+    // Signed out, at start: the followed channels' feeds read in the background (kept as when the tab reads them).
+    void refreshLocalNews();
+    // Stops that reading (a video opens, the Subscriptions tab reads the feeds itself, the app closes).
+    void stopLocalNews();
     // Follows or stops following a channel on the console, saved; the feed made of the channels is asked anew.
     bool followLocally(const LocalChannel& channel, bool follow);
     // A video that starts playing, signed out: it goes into the console's own history (setting localHistory).
@@ -141,6 +164,12 @@ public:
         "https://www.gstatic.com/youtube/img/branding/youtubelogo/svg/youtubelogo_dark.svg";
     void applyLogo();
 
+    // The videos kept on the console (the Téléchargements tab): none until setDownloadsFolder.
+    Downloads& downloads() { return *downloads_; }
+    // <data>/downloads; the downloads' thread starts (inline in test mode), each file asked for with the quality
+    // setting; `finished` on that thread when one ends. Once YouTube is started.
+    void setDownloadsFolder(const std::string& folder, std::function<void(const Download&)> finished = {});
+
     // Software update: where the latest release is asked for, and the newer one found (checked at start).
 #ifdef PLAYTUBE_KIDS
     // the kids app has its own repository and package: Playtube's releases would install the other app
@@ -149,6 +178,8 @@ public:
     std::string updateUrl = kLatestReleaseUrl;
 #endif
     std::optional<Release> update;
+    // Its package on its way to /data/pkg (the banner on the cards and the row of À propos show the same).
+    UpdateProgress updateProgress;
     bool updateChecked = false;
     // Asks GitHub once (again after a failure); `done` on the main thread afterwards.
     void checkForUpdate(std::function<void()> done = {});
@@ -165,6 +196,9 @@ private:
     core::CancelToken closing_;
     ProgressStore progress_;
     LocalLibrary library_;
+    NewsTracker news_;
+    std::optional<bool> newsSignedIn_;    // the account state the noted feed belongs to (none: not asked yet)
+    core::CancelToken localNewsToken_;    // the reading of refreshLocalNews
     mutable std::mutex feedMutex_;
     std::unordered_map<std::string, ChannelFeed> channelFeeds_;
     unsigned logoGeneration_ = 0;
@@ -172,6 +206,13 @@ private:
     std::vector<std::string> played_;
     std::unordered_map<std::string, Branding> brandings_;
     std::unordered_map<std::string, std::vector<std::function<void(const Branding&)>>> brandingWaiting_;
+    // what the downloads' thread reads of the settings (copied on the main thread when they are saved)
+    mutable std::mutex downloadSettingsMutex_;
+    int downloadHeight_ = 1080;
+    std::string downloadInvidious_;
+    void copyDownloadSettings();
+    // last: it goes first, its thread stopped before YouTube and the HTTP client it uses
+    std::unique_ptr<Downloads> downloads_ = std::make_unique<Downloads>();
 };
 
 }  // namespace playtube::app

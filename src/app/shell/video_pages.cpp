@@ -93,6 +93,24 @@ First signedInFeed(AppSession& session, const char* browseId) {
     };
 }
 
+First subscriptionsFeed(AppSession& session) {
+    AppSession* shared = &session;
+    const First feed = signedInFeed(session, "FEsubscriptions");
+    return [shared, feed](const core::CancelToken& cancel) {
+        auto page = feed(cancel);
+        // noted on the main thread: the tabs' dots (no application: Playtube is closing, no dot to show)
+        if (page.ok()) {
+            ui::Application* app = ui::Application::current();
+            if (shared->synchronous) {
+                shared->noteSubscriptionsFeed(page.value(), true);
+            } else if (app != nullptr) {
+                app->mainQueue().post([shared, copy = page.value()] { shared->noteSubscriptionsFeed(copy, true); });
+            }
+        }
+        return page;
+    };
+}
+
 VideoPages::Fetch signedInFeedMore(AppSession& session) {
     AppSession* shared = &session;
     return [shared](const std::string& continuation, const core::CancelToken& cancel) {

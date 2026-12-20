@@ -1,5 +1,6 @@
 #include "app/shell/cards.hpp"
 
+#include <cmath>
 #include <nanovg.h>
 
 #include <algorithm>
@@ -19,9 +20,17 @@ namespace playtube::app {
 
 namespace {
 
-constexpr float kImageWidth = 400;
-constexpr float kImageHeight = 225;
-constexpr float kTitleHeight = 64;  // two lines
+// normal: four cards across the screen; large: three (3 x 556 + 2 gaps of 28 fill the 1728 px between the margins)
+constexpr float kNormalWidth = 400;
+constexpr float kLargeWidth = 556;
+constexpr float kLargeText = 1.18f;  // the cards' texts grow less than their pictures
+bool gLarge = true;
+
+// `compact`: the normal size whatever the setting (the player's suggestions, over the video)
+float imageWidth(bool compact) { return gLarge && !compact ? kLargeWidth : kNormalWidth; }
+float imageHeight(bool compact) { return std::roundf(imageWidth(compact) * 9 / 16); }
+float textScale(bool compact) { return gLarge && !compact ? kLargeText : 1.0f; }
+float titleHeight(bool compact) { return std::roundf(64 * textScale(compact)); }  // two lines
 constexpr float kGlowFeather = 50;
 constexpr float kGlowStrength = 0.30f;  // of the accent under the picture (0.45 looked too strong on the console)
 constexpr float kRingWidth = 3;
@@ -61,10 +70,13 @@ int glowSprite(NVGcontext* vg, int width, int height) {
 
 }  // namespace
 
-ui::Size videoCardSize() {
-    const float small = ui::theme().fontSmall * 1.3f;
-    return {kImageWidth, kImageHeight + 12 + kTitleHeight + 4 + small + 2 + small};
+ui::Size videoCardSize(bool compact) {
+    const float small = std::roundf(ui::theme().fontSmall * textScale(compact) * 1.3f);
+    return {imageWidth(compact), imageHeight(compact) + 12 + titleHeight(compact) + 4 + small + 2 + small};
 }
+
+void setLargeCards(bool large) { gLarge = large; }
+bool largeCards() { return gLarge; }
 
 std::string videoMeta(const youtube::Video& video) {
     if (video.viewsText.empty() || video.publishedText.empty()) {
@@ -109,6 +121,25 @@ QueueAdder& queueAdder() {
 
 void setQueueAdder(QueueAdder adder) { queueAdder() = std::move(adder); }
 
+NewDot::NewDot() {
+    name = "new dot";
+    width = ui::SizeSpec::fixed(kSize);
+    height = ui::SizeSpec::fixed(kSize);
+    visible = false;
+}
+
+void NewDot::draw(NVGcontext* vg) const {
+    const float r = kSize / 2;
+    nvgBeginPath(vg);
+    nvgCircle(vg, r, r, r);
+    nvgFillColor(vg, ui::nvgColor(ui::theme().background));
+    nvgFill(vg);
+    nvgBeginPath(vg);
+    nvgCircle(vg, r, r, r - 3);
+    nvgFillColor(vg, ui::nvgColor(ui::theme().accent));
+    nvgFill(vg);
+}
+
 WatchedBar::WatchedBar() {
     width = ui::SizeSpec::fill();
     height = ui::SizeSpec::fixed(5);
@@ -132,12 +163,40 @@ void WatchedBar::draw(NVGcontext* vg) const {
     nvgFill(vg);
 }
 
-VideoCard::VideoCard(bool channelButton) : ui::Box(ui::Axis::Column) {
+namespace {
+
+constexpr float kSquareGap = 4;  // between a group's four squares
+
+// The fourth square of a group's card: a folder, as the mark of a group.
+class FolderMark : public ui::View {
+public:
+    void draw(NVGcontext* vg) const override {
+        nvgBeginPath(vg);
+        nvgRoundedRectVarying(vg, 0, 0, frame.width, frame.height, 0, 0, ui::theme().radius, 0);  // the card's corner
+        nvgFillColor(vg, ui::nvgColor(ui::theme().surfaceRaised));
+        nvgFill(vg);
+        // the folder: 40 % of the square's height, its tab on the left
+        const float h = std::roundf(frame.height * 0.4f);
+        const float w = std::roundf(h * 1.3f);
+        const float x = std::roundf((frame.width - w) / 2);
+        const float y = std::roundf((frame.height - h) / 2);
+        const float tab = std::roundf(h * 0.16f);
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x, y, w * 0.45f, tab * 2, tab * 0.6f);
+        nvgRoundedRect(vg, x, y + tab, w, h - tab, tab * 0.6f);
+        nvgFillColor(vg, ui::nvgColor(ui::theme().textSecondary));
+        nvgFill(vg);
+    }
+};
+
+}  // namespace
+
+VideoCard::VideoCard(bool channelButton, bool compact, std::string optionsLabel) : ui::Box(ui::Axis::Column) {
     focusable = true;
     drawsOwnFocus = true;
     auto* picture = add<ui::Stack>();
-    picture->width = ui::SizeSpec::fixed(kImageWidth);
-    picture->height = ui::SizeSpec::fixed(kImageHeight);
+    picture->width = ui::SizeSpec::fixed(imageWidth(compact));
+    picture->height = ui::SizeSpec::fixed(imageHeight(compact));
     picture->horizontal = ui::CrossAlign::End;
     picture->vertical = ui::CrossAlign::End;
     picture->clip = true;
@@ -145,21 +204,55 @@ VideoCard::VideoCard(bool channelButton) : ui::Box(ui::Axis::Column) {
     image_ = picture->add<ui::ImageView>();
     image_->width = ui::SizeSpec::fill();
     image_->height = ui::SizeSpec::fill();
+    squares_ = picture->add<ui::Box>(ui::Axis::Column);
+    squares_->width = ui::SizeSpec::fill();
+    squares_->height = ui::SizeSpec::fill();
+    squares_->gap = kSquareGap;
+    squares_->background = ui::theme().background;
+    squares_->cornerRadius = ui::theme().radius;
+    squares_->visible = false;
+    const float squareWidth = static_cast<float>(static_cast<int>((imageWidth(compact) - kSquareGap) / 2));
+    const float squareHeight = static_cast<float>(static_cast<int>((imageHeight(compact) - kSquareGap) / 2));
+    for (int line = 0; line < 2; ++line) {
+        auto* row = squares_->add<ui::Box>(ui::Axis::Row);
+        row->gap = kSquareGap;
+        for (int column = 0; column < 2; ++column) {
+            const int index = line * 2 + column;
+            ui::View* square = nullptr;
+            if (index < 3) {
+                squareImages_[index] = row->add<ui::ImageView>();
+                // the three round the card's corner they stand in
+                squareImages_[index]->corners = index == 0   ? ui::ImageView::TopLeft
+                                                : index == 1 ? ui::ImageView::TopRight
+                                                             : ui::ImageView::BottomLeft;
+                squareImages_[index]->placeholder = ui::theme().surfaceRaised;
+                square = squareImages_[index];
+            } else {
+                square = row->add<FolderMark>();
+            }
+            // the last column and line take what the halves left (an odd size)
+            square->width = ui::SizeSpec::fixed(column == 0 ? squareWidth : imageWidth(compact) - kSquareGap - squareWidth);
+            square->height = ui::SizeSpec::fixed(line == 0 ? squareHeight : imageHeight(compact) - kSquareGap - squareHeight);
+        }
+    }
+    // the picture's children stand at its bottom right: the margins take the dot to its top left
+    newDot_ = picture->add<NewDot>();
+    newDot_->margin = {0, imageWidth(compact) - 12 - NewDot::kSize, imageHeight(compact) - 12 - NewDot::kSize, 0};
     watched_ = picture->add<WatchedBar>();
     badge_ = picture->add<ui::Label>("", ui::FontStyle{ui::theme().fontSmall, ui::FontWeight::SemiBold});
     badge_->padding = {2, 8, 2, 8};
     badge_->margin = {0, 10, 10, 0};
     badge_->cornerRadius = 6;
-    title_ = add<ui::Label>("", ui::FontStyle{ui::theme().fontBody, ui::FontWeight::SemiBold});
+    title_ = add<ui::Label>("", ui::FontStyle{std::roundf(ui::theme().fontBody * textScale(compact)), ui::FontWeight::SemiBold});
     title_->width = ui::SizeSpec::fill();
-    title_->height = ui::SizeSpec::fixed(kTitleHeight);
+    title_->height = ui::SizeSpec::fixed(titleHeight(compact));
     title_->maxLines = 2;
     title_->margin.top = 12;
-    channel_ = add<ui::Label>("", ui::FontStyle{ui::theme().fontSmall, ui::FontWeight::Regular});
+    channel_ = add<ui::Label>("", ui::FontStyle{std::roundf(ui::theme().fontSmall * textScale(compact)), ui::FontWeight::Regular});
     channel_->width = ui::SizeSpec::fill();
     channel_->margin.top = 4;
     channel_->color = ui::theme().textSecondary;
-    meta_ = add<ui::Label>("", ui::FontStyle{ui::theme().fontSmall, ui::FontWeight::Regular});
+    meta_ = add<ui::Label>("", ui::FontStyle{std::roundf(ui::theme().fontSmall * textScale(compact)), ui::FontWeight::Regular});
     meta_->width = ui::SizeSpec::fill();
     meta_->margin.top = 2;
     meta_->color = ui::theme().textSecondary;
@@ -170,7 +263,7 @@ VideoCard::VideoCard(bool channelButton) : ui::Box(ui::Axis::Column) {
         return true;
     });
     bind(
-        platform::Action::Options, ui::tr("queue.add"),
+        platform::Action::Options, optionsLabel.empty() ? ui::tr("queue.add") : optionsLabel,
         [this] {
             if (onQueue && queueable_) {
                 onQueue();
@@ -179,12 +272,15 @@ VideoCard::VideoCard(bool channelButton) : ui::Box(ui::Axis::Column) {
         },
         [this] { return queueable_; });
     if (channelButton) {
-        bind(platform::Action::Context, ui::tr("video.channel"), [this] {
-            if (onChannel) {
-                onChannel();
-            }
-            return true;
-        });
+        bind(
+            platform::Action::Context, ui::tr("video.channel"),
+            [this] {
+                if (onChannel) {
+                    onChannel();
+                }
+                return true;
+            },
+            [this] { return !group_; });  // a group has no channel
     }
 }
 
@@ -195,7 +291,44 @@ VideoCard::~VideoCard() {
     }
 }
 
+void VideoCard::setMeta(const std::string& text) {
+    if (text != meta_->text()) {
+        meta_->setText(text);
+    }
+}
+
+void VideoCard::showGroup(const std::string& name, const std::vector<std::string>& pictures, const std::string& meta) {
+    if (!(group_ && title_->text() == core::withoutEmoji(name)) && keepLook_) {  // another card's content now
+        keepLook_ = false;
+        focus_ = 0;
+    }
+    group_ = true;
+    newDot_->visible = false;
+    squares_->visible = true;
+    image_->visible = false;
+    for (std::size_t i = 0; i < 3; ++i) {
+        squareImages_[i]->setUrl(i < pictures.size() ? pictures[i] : std::string());
+    }
+    title_->setText(core::withoutEmoji(name));
+    channel_->visible = false;
+    meta_->setText(meta);
+    badge_->visible = false;
+    queueable_ = true;
+    videoId_.clear();
+    youtubePercent_ = -1;
+    refreshWatched();
+    markDirty();
+}
+
 void VideoCard::show(const youtube::Video& video) {
+    if ((video.id != videoId_ || group_) && keepLook_) {  // another video in this card (a list reloaded): no dialog of its own
+        keepLook_ = false;
+        focus_ = 0;
+    }
+    group_ = false;
+    squares_->visible = false;
+    image_->visible = true;
+    newDot_->visible = video.isNew;
     image_->setUrl(video.thumbnail);
     title_->setText(core::withoutEmoji(video.title));
     // a playlist: its owner (or "Playlist"), when it was updated, its size in the corner
@@ -269,6 +402,10 @@ void VideoCard::refreshWatched() const {
 }
 
 void VideoCard::onFocusChanged(bool focused) {
+    if (!focused && keepLook_) {
+        return;  // a dialog of its own has the focus: the card stays as it was
+    }
+    keepLook_ = false;
     if (ui::context().animator != nullptr) {
         ui::context().animator->animate(&focus_, focused ? 1.0f : 0.0f, ui::theme().focusMs, ui::Easing::Smooth,
                                         this);
@@ -285,12 +422,19 @@ void VideoCard::draw(NVGcontext* vg) const {
         return;
     }
     const ui::Rect picture = children().front()->frame;
-    // the glow: accent at 30 %, 50 px soft, 18 px lower, under the grown picture
+    // On PS4 software rendering, scaling a 556x313 thumbnail disables the 1:1 memcpy fast path and forces per-pixel
+    // bilinear filtering on both the focused and unfocusing cards. Keep the whole-pixel lift, glow, and accent ring.
+#ifdef PLAYTUBE_PS4
+    const float grow = 0.0f;
+#else
     const float grow = 0.07f * p;
+#endif
+    const float lift = static_cast<float>(std::round(static_cast<double>(6.0f * p)));
+    const float glowDrop = static_cast<float>(std::round(static_cast<double>(18.0f * p)));
     const float w = picture.width * (1 + grow);
     const float h = picture.height * (1 + grow);
     const float x = picture.x - (w - picture.width) / 2;
-    const float y = picture.y - (h - picture.height) / 2 - 6 * p + 18 * p;
+    const float y = picture.y - (h - picture.height) / 2 - lift + glowDrop;
     const int image = glowSprite(vg, static_cast<int>(picture.width), static_cast<int>(picture.height));
     if (image > 0) {
         const float margin = kGlowFeather * (1 + grow);
@@ -303,8 +447,8 @@ void VideoCard::draw(NVGcontext* vg) const {
         const float inset = ui::theme().radius * (1 + grow);
         const float holeLeft = x + inset;
         const float holeRight = x + w - inset;
-        const float holeTop = y - 18 * p + inset;
-        const float holeBottom = y - 18 * p + h - inset;
+        const float holeTop = y - glowDrop + inset;
+        const float holeBottom = y - glowDrop + h - inset;
         const float rects[4][4] = {{left, top, right - left, holeTop - top},
                                    {left, holeTop, holeLeft - left, holeBottom - holeTop},
                                    {holeRight, holeTop, right - holeRight, holeBottom - holeTop},
@@ -322,9 +466,13 @@ void VideoCard::draw(NVGcontext* vg) const {
     const float cx = picture.x + picture.width / 2;
     const float cy = picture.y + picture.height / 2;
     nvgSave(vg);
-    nvgTranslate(vg, cx, cy - 6 * p);
-    nvgScale(vg, 1 + grow, 1 + grow);
-    nvgTranslate(vg, -cx, -cy);
+    if (grow > 0.0f) {
+        nvgTranslate(vg, cx, cy - lift);
+        nvgScale(vg, 1 + grow, 1 + grow);
+        nvgTranslate(vg, -cx, -cy);
+    } else {
+        nvgTranslate(vg, 0, -lift);
+    }
     ui::Box::draw(vg);
     const ui::Color accent = ui::theme().accent;
     const float gap = kRingGap + kRingWidth / 2;
@@ -337,10 +485,12 @@ void VideoCard::draw(NVGcontext* vg) const {
     nvgRestore(vg);
 }
 
-VideosSource::VideosSource(std::vector<youtube::Video> videos, Action onPress, Action onChannel)
-    : videos_(std::move(videos)), onPress_(std::move(onPress)), onChannel_(std::move(onChannel)) {}
+VideosSource::VideosSource(std::vector<youtube::Video> videos, Action onPress, Action onChannel, bool compact)
+    : videos_(std::move(videos)), onPress_(std::move(onPress)), onChannel_(std::move(onChannel)), compact_(compact) {}
 
-std::unique_ptr<ui::View> VideosSource::create() { return std::make_unique<VideoCard>(onChannel_ != nullptr); }
+std::unique_ptr<ui::View> VideosSource::create() {
+    return std::make_unique<VideoCard>(onChannel_ != nullptr, compact_);
+}
 
 void VideosSource::bind(ui::View& view, int index) {
     auto& card = static_cast<VideoCard&>(view);
@@ -376,10 +526,16 @@ void VideosSource::bind(ui::View& view, int index) {
                                 : std::function<void()>();
 }
 
+void keepVideos(std::vector<youtube::Video>& videos) {
+    videos.erase(std::remove_if(videos.begin(), videos.end(),
+                                [](const youtube::Video& video) { return video.isChannel || video.playlist; }),
+                 videos.end());
+}
+
 ui::HList* addVideoRow(ui::Box& column, const std::string& title) {
     auto* section = column.add<ui::Box>(ui::Axis::Column);
     section->width = ui::SizeSpec::fill();
-    section->gap = 18;
+    section->gap = largeCards() ? 28 : 18;  // the grown focused card stays clear of the row's title
     section->add<ui::Label>(title, headingText());
     auto* row = section->add<ui::HList>(videoCardSize(), ui::theme().cardGap);
     // room around the cards for the grown focused card and its glow, taken from the margins
@@ -389,7 +545,7 @@ ui::HList* addVideoRow(ui::Box& column, const std::string& title) {
 }
 
 ui::Grid* addVideoGrid(ui::Box& column) {
-    auto* grid = column.add<ui::Grid>(videoCardSize(), ui::theme().cardGap, 4);
+    auto* grid = column.add<ui::Grid>(videoCardSize(), ui::theme().cardGap, largeCards() ? 3 : 4);
     grid->width = ui::SizeSpec::fill();
     grid->height = ui::SizeSpec::fill();
     grid->padding = ui::Insets::all(56);

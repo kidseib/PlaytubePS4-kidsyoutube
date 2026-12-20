@@ -1,3 +1,5 @@
+#include <cctype>
+#include "youtube/playback.hpp"
 #include "app/settings.hpp"
 
 #include <algorithm>
@@ -101,6 +103,22 @@ Settings loadSettings(const std::string& path) {
     settings.crashSeen = std::max<std::int64_t>(0, core::json::integer(root, "crashSeen", 0));
     settings.shorts = core::json::boolean(root, "shorts", true);
     settings.dearrow = core::json::boolean(root, "dearrow", false);
+    const std::int64_t preload = core::json::integer(root, "preloadMinutes", 0);
+    settings.preloadMinutes = preload == 10 || preload == 30 || preload == kPreloadWhole ? static_cast<int>(preload) : 0;
+    settings.largeInterface = core::json::boolean(root, "largeInterface", true);
+    const int speed = static_cast<int>(core::json::integer(root, "speedPercent", 100));
+    for (const double known : youtube::playbackSpeeds()) {  // only a speed the player offers
+        if (static_cast<int>(known * 100 + 0.5) == speed) {
+            settings.speedPercent = speed;
+        }
+    }
+    const std::string caption = core::json::string(root, "captionLanguage");
+    const bool plain = std::all_of(caption.begin(), caption.end(), [](unsigned char c) {
+        return std::isalnum(c) != 0 || c == '-' || c == '_';
+    });
+    if (caption.size() <= 24 && plain) {  // a language tag, nothing else
+        settings.captionLanguage = caption;
+    }
     if (core::json::string(root, "logo") == "youtube") {
         settings.logo = "youtube";
     }
@@ -154,6 +172,10 @@ bool saveSettings(const std::string& path, const Settings& settings) {
     writer.key("crashSeen").value(settings.crashSeen);
     writer.key("shorts").value(settings.shorts);
     writer.key("dearrow").value(settings.dearrow);
+    writer.key("preloadMinutes").value(static_cast<std::int64_t>(settings.preloadMinutes));
+    writer.key("largeInterface").value(settings.largeInterface);
+    writer.key("speedPercent").value(settings.speedPercent);
+    writer.key("captionLanguage").value(settings.captionLanguage);
     writer.key("logo").value(settings.logo);
     writer.key("kidsMode").value(settings.kidsMode);
     writer.key("kidsBand").value(settings.kidsBand);
@@ -229,6 +251,7 @@ const std::vector<std::pair<std::string, std::string>>& uiLanguages() {
         {"ru", "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9"},
         {"uk", "\xD0\xA3\xD0\xBA\xD1\x80\xD0\xB0\xD1\x97\xD0\xBD\xD1\x81\xD1\x8C\xD0\xBA\xD0\xB0"},
         {"vi", "Ti\xE1\xBA\xBFng Vi\xE1\xBB\x87t"},
+        {"ar", "\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9"},
         {"ja", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E"},
         {"ko", "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4"},
         {"zh-Hans", "\xE7\xAE\x80\xE4\xBD\x93\xE4\xB8\xAD\xE6\x96\x87"},

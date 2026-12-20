@@ -1,3 +1,4 @@
+#include "ui/bidi.hpp"
 #include "ui/application.hpp"
 #include "ui/text.hpp"
 
@@ -13,6 +14,7 @@
 #include "ui/hints.hpp"
 #include "ui/i18n.hpp"
 #include "ui/label.hpp"
+#include "ui/list.hpp"
 
 namespace playtube::ui {
 
@@ -330,7 +332,8 @@ void Application::update(float dtMs) {
     if (services_.mainQueue.drain() > 0) {
         redraw_ = true;
     }
-    if (animator_.active()) {
+    const bool wasAnimating = animator_.active();
+    if (wasAnimating) {
         redraw_ = true;  // includes the tick that ends an animation
     }
     animator_.tick(dtMs);
@@ -373,15 +376,20 @@ void Application::update(float dtMs) {
             done(status == platform::KeyboardStatus::Done ? std::optional<std::string>(text) : std::nullopt);
         }
     }
-    if (root_->needsLayout() || animator_.active()) {
+    if (root_->needsLayout()) {
         redraw_ = true;
         root_->place({0, 0, screen_.width, screen_.height}, services_.metrics);
+    } else if (wasAnimating) {
+        VirtualList::syncAll(services_.metrics);
     }
-    // focus ring: glides from the previous focus to the new one
+    // focus ring: glides from the previous focus to the new one (from the new one itself after a screen that had the
+    // focus: not from the screen's edges)
     View* focused = focus_.focused();
     if (focused != ringView_) {
-        ringFrom_ = ringView_ != nullptr ? ring_ : (focused != nullptr ? focused->absoluteFrame() : Rect{});
+        ringFrom_ = ringView_ != nullptr && !ringOnScreen_ ? ring_
+                                                           : (focused != nullptr ? focused->absoluteFrame() : Rect{});
         ringView_ = focused;
+        ringOnScreen_ = dynamic_cast<const Screen*>(focused) != nullptr;
         ringProgress_ = 0;
         redraw_ = true;
     }
@@ -400,6 +408,13 @@ void Application::markDrawn() {
     ctx.redrawNextFrame = false;
 }
 
+// A screen that has the focus itself (the player: its picture, nothing in it focused) shows no frame: around the
+// whole screen it would only be a frame flying to the screen's edges.
+bool Application::focusRingShown() const {
+    return ringView_ != nullptr && !ringOnScreen_ && !ringView_->drawsOwnFocus && ringView_ != editor_ &&
+           !(editor_ != nullptr && editor_->isAncestorOf(ringView_));
+}
+
 void Application::draw(NVGcontext* vg) const {
     if (backgroundShown()) {
         // only the lit rows: the frame is cleared to the background colour (clearColor()) below them
@@ -412,8 +427,7 @@ void Application::draw(NVGcontext* vg) const {
         nvgFill(vg);
     }
     root_->draw(vg);
-    if (ringView_ != nullptr && !ringView_->drawsOwnFocus && ringView_ != editor_ &&
-        !(editor_ != nullptr && editor_->isAncestorOf(ringView_))) {
+    if (focusRingShown()) {
         const float grow = theme().focusRingWidth / 2 + 2;
         nvgBeginPath(vg);
         nvgRoundedRect(vg, ring_.x - grow, ring_.y - grow, ring_.width + 2 * grow, ring_.height + 2 * grow,
@@ -426,7 +440,8 @@ void Application::draw(NVGcontext* vg) const {
         nvgFontFace(vg, fontFace(FontWeight::Regular));
         nvgFontSize(vg, theme().fontBody);
         float bounds[4];
-        const float textWidth = nvgTextBounds(vg, 0, 0, toastText_.c_str(), nullptr, bounds);
+        const std::string shown = visualOrder(toastText_);  // a title in it may read right to left
+        const float textWidth = nvgTextBounds(vg, 0, 0, shown.c_str(), nullptr, bounds);
         const float w = textWidth + 2 * theme().spacingL;
         const float h = theme().fontBody + 2 * theme().spacingM;
         const float x = (screen_.width - w) / 2;
@@ -437,7 +452,7 @@ void Application::draw(NVGcontext* vg) const {
         nvgFill(vg);
         nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
         nvgFillColor(vg, nvgColor(theme().text));
-        nvgText(vg, screen_.width / 2, y + h / 2 + middleAlignedShift(theme().fontBody), toastText_.c_str(), nullptr);
+        nvgText(vg, screen_.width / 2, y + h / 2 + middleAlignedShift(theme().fontBody), shown.c_str(), nullptr);
     }
     const View* scope = focus_.scope();
     if (scope != nullptr && !scope->hidesHints) {

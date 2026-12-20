@@ -21,6 +21,9 @@ public:
     const std::string& url() const { return url_; }
 
     Fit fit = Fit::Cover;
+    // which corners `cornerRadius` rounds (a picture that is one piece of a larger rounded one)
+    enum Corner : unsigned { TopLeft = 1, TopRight = 2, BottomRight = 4, BottomLeft = 8, AllCorners = 15 };
+    unsigned corners = AllCorners;
     Color placeholder;
     // a screen's backdrop: the picture comes with the backdrop shade baked in (ImageShape::Backdrop)
     bool backdrop = false;
@@ -45,7 +48,6 @@ private:
     TextureRef texture_;
     float alpha_ = 0;
     bool failed_ = false;
-    float requestedAtMs_ = 0;  // the shimmer stops after a while (a request that never answers)
 };
 
 }  // namespace playtube::ui

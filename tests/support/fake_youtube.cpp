@@ -95,10 +95,27 @@ void FakeYouTube::hideLikeCount() {
     likeCountHidden_ = true;
 }
 
-void FakeYouTube::publishRelease(std::string version, std::string package) {
+void FakeYouTube::publishRelease(std::string version, std::string package, std::string notes) {
     std::lock_guard<std::mutex> lock(mutex_);
     releaseVersion_ = std::move(version);
     releasePackage_ = std::move(package);
+    releaseNotes_ = std::move(notes);
+}
+
+void FakeYouTube::holdPackage(bool hold) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        holdPackage_ = hold;
+    }
+    packageReleased_.notify_all();
+}
+
+void FakeYouTube::holdFeeds(bool hold) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        holdFeeds_ = hold;
+    }
+    packageReleased_.notify_all();
 }
 
 FakeYouTube::FakeYouTube() {
@@ -132,14 +149,20 @@ FakeYouTube::FakeYouTube() {
         }
         net::Sha256Stream digest;
         digest.update(releasePackage_.data(), releasePackage_.size());
-        res.set_content(R"({"tag_name":")" + releaseVersion_ + R"(","assets":[{"name":"IV0001-PLTB.pkg","size":)" +
+        std::string body;  // the notes as a JSON string (they hold no quotes nor backslashes)
+        for (const char c : releaseNotes_) {
+            body += c == '\n' ? std::string("\\n") : std::string(1, c);
+        }
+        res.set_content(R"({"tag_name":")" + releaseVersion_ + R"(","body":")" + body +
+                            R"(","assets":[{"name":"IV0001-PLTB.pkg","size":)" +
                             std::to_string(releasePackage_.size()) + R"(,"digest":"sha256:)" +
                             net::hexLower(digest.finish()) + R"(","browser_download_url":")" + server_.baseUrl() +
                             R"(/github/Playtube.pkg"}]})",
                         "application/json");
     });
     http.Get("/github/Playtube.pkg", [this](const httplib::Request&, httplib::Response& res) {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
+        packageReleased_.wait(lock, [this] { return !holdPackage_; });
         res.set_content(releasePackage_, "application/octet-stream");
     });
     // a channel's public feed (the subscriptions kept on the console); "UCgone…" has none
@@ -148,6 +171,10 @@ FakeYouTube::FakeYouTube() {
         if (req.get_param_value("channel_id").rfind("UCgone", 0) == 0) {
             res.status = 404;
             return;
+        }
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            packageReleased_.wait(lock, [this] { return !holdFeeds_; });
         }
         res.set_content(youtubeFixture("channel_feed.xml"), "text/xml");
     });
@@ -254,6 +281,7 @@ FakeYouTube::FakeYouTube() {
             reply = showcaseFeed(browseId);
         } else if (endpoint == "browse" && signedIn) {
             reply = youtubeFixture(browseId == "FEsubscriptions"          ? "tv_subscriptions.json"
+                                   : browseId == "FEchannels"              ? "tv_channels.json"
                                    : browseId == "FEhistory"               ? "tv_history.json"
                                    : browseId == "VLWL"                    ? "tv_watch_later.json"
                                    : browseId == "FEplaylist_aggregation" ? "tv_playlists.json"
@@ -446,7 +474,7 @@ std::string FakeYouTube::playerReply(std::initializer_list<int> itags) const {
                    "\"" +
                    (heightOf(itag) > 0 ? R"(,"height":)" + std::to_string(heightOf(itag)) : std::string()) + "}";
     }
-    return R"({"playabilityStatus":{"status":"OK"},"videoDetails":{"title":"Demo","lengthSeconds":"213"},)"
+    return R"({"playabilityStatus":{"status":"OK"},"videoDetails":{"title":"Demo","lengthSeconds":"213","shortDescription":"A demo clip.\nMade for the tests.\n\nSecond part."},)"
            R"("streamingData":{"adaptiveFormats":[)" + formats + "]}}";
 }
 

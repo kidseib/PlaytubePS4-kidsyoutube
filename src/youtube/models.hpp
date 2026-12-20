@@ -22,6 +22,7 @@ struct Video {
     int percentWatched = -1;     // how much the account has watched (0 to 100, YouTube's), -1 unknown
     bool isShort = false;        // a Short: upright, played in the Shorts player; `thumbnail` is upright too
     bool isChannel = false;      // a channel (search results): `id` its "UC…", `thumbnail` its avatar
+    bool isNew = false;          // in the subscriptions: not seen at the last visit of their tab (a dot)
 };
 
 enum class ChannelTab { Videos, Shorts, Lives };
@@ -42,6 +43,8 @@ struct Votes {
 struct VideoPage {
     std::vector<Video> items;
     std::string continuation;  // empty on the last page
+    // the subscriptions' first page (signed in): the channels YouTube marks as having something new, by name
+    std::vector<std::string> newChannels;
 };
 
 // A row of YouTube Kids' home: a category (Shows, Music, Learning, Explore…) with the videos that came with the
@@ -64,6 +67,7 @@ struct Channel {
     std::string avatar;
     std::string banner;
     std::string description;
+    bool hasNew = false;  // a subscription with something new since the last visit (a dot)
 };
 
 struct ChannelPage {
@@ -82,6 +86,8 @@ struct NextReply {
     std::vector<Video> related;
     Channel owner;
     std::string commentsContinuation;  // the first page of comments; empty when they are off
+    std::string viewsText;             // "1 827 626 229 vues", as YouTube writes it; empty when it does not say
+    std::string dateText;              // "19 août 2026", "il y a 16 a": when it was published, as YouTube writes it
     std::vector<Chapter> chapters;     // in order, the first at 0; empty when the video has none
     std::string liveChat;              // a live video's chat: its first page (Client::liveChat); else empty
 };
@@ -165,6 +171,7 @@ struct PlayerReply {
     // Refused for the viewer's age ("Sign in to confirm your age"): no client gets it without an account.
     bool ageGate = false;
     std::string title;
+    std::string description;  // the uploader's text, whole (at most 16 KiB kept)
     std::string channelId;
     int durationSeconds = 0;
     bool live = false;

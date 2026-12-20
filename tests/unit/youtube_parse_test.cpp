@@ -82,6 +82,9 @@ TEST_CASE("the video page: related videos and the channel that published it") {
 TEST_CASE("player: direct formats up to 1080p, AAC audio, captions, HLS") {
     const auto reply = parsePlayer(fixture("player_visionos.json"));
     REQUIRE(reply.ok());
+    CHECK(reply.value().description.rfind("The official video for", 0) == 0);
+    CHECK(reply.value().description.find('\n') != std::string::npos);
+    REQUIRE(reply.ok());
     const PlayerReply& p = reply.value();
     CHECK(p.playable);
     CHECK(p.title == "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)");
@@ -143,6 +146,15 @@ TEST_CASE("signed-in feeds: TV tiles with channel, views, date, duration") {
         REQUIRE(feed.ok());
         CHECK_FALSE(feed.value().items.empty());
     }
+}
+
+TEST_CASE("the subscriptions' first page names the channels YouTube marks as having something new") {
+    const auto feed = parseTiles(fixture("tv_subscriptions.json"));
+    REQUIRE(feed.ok());
+    CHECK(feed.value().newChannels == std::vector<std::string>{"Cha\xC3\xAEne 3"});  // the tab the fixture marks
+    const auto other = parseTiles(fixture("tv_recommended.json"));
+    REQUIRE(other.ok());
+    CHECK(other.value().newChannels.empty());
 }
 
 TEST_CASE("suggestions, sponsor segments, visitor data, account name") {
@@ -523,4 +535,15 @@ TEST_CASE("DeArrow: the best trusted title and thumbnail; the original first or 
     CHECK(none.value().title.empty());
     CHECK(none.value().thumbnailTime < 0);
     CHECK_FALSE(parseBranding("[]").ok());
+}
+
+TEST_CASE("the video page tells how many watched the video and when it came out, on the web page and on the TV's") {
+    const auto web = parseNext(fixture("next.json"));
+    REQUIRE(web.ok());
+    CHECK(web.value().dateText == "Diffusion lanc\xC3\xA9" "e le 19 ao\xC3\xBBt 2026");
+    CHECK(web.value().viewsText.rfind("7", 0) == 0);
+    const auto tv = parseNext(fixture("tv_next.json"));
+    REQUIRE(tv.ok());
+    CHECK(tv.value().dateText == "il y a 16 a");
+    CHECK(tv.value().viewsText.find("vues") != std::string::npos);
 }

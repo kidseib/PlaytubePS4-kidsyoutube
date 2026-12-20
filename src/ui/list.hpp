@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
@@ -46,12 +47,15 @@ public:
     void onDescendantFocused(View* view) override;
     // the focused item last: it grows over its neighbours
     void draw(NVGcontext* vg) const override;
+    // updates materialized items for all live lists whose visible range changed (avoids full-tree layout on ticks)
+    static bool syncAll(TextMetrics& metrics);
 
 protected:
     int count() const { return source_ ? source_->count() : 0; }
     int indexOf(const View* view) const;
     View* materialize(int index);
     void layout(TextMetrics& metrics) override;
+    bool syncVisible(TextMetrics& metrics);
     void scrollTo(float target);
 
     virtual Rect itemRect(int index) const = 0;           // in content coordinates
@@ -60,7 +64,10 @@ protected:
     virtual float maxScroll() const = 0;
 
     float scroll_ = 0;
+    float targetScroll_ = 0;
     int focused_ = 0;
+    int lastFirst_ = 0;
+    int lastLast_ = -1;
     Size laidOut_{-1, -1};
 
 private:
@@ -79,7 +86,8 @@ class HList : public VirtualList {
 public:
     HList(Size itemSize, float spacing);
     Size measure(Size available, TextMetrics& metrics) override;
-    Point contentOffset() const override { return {-scroll_, 0}; }
+    Point contentOffset() const override { return {-static_cast<float>(std::round(static_cast<double>(scroll_))), 0}; }
+    Point targetContentOffset() const override { return {-targetScroll_, 0}; }
     View* navigate(View* from, Direction direction) override;
 
 protected:
@@ -94,7 +102,8 @@ public:
     Grid(Size itemSize, float spacing, int columns);
     int columns;
     Size measure(Size available, TextMetrics& metrics) override;
-    Point contentOffset() const override { return {0, -scroll_}; }
+    Point contentOffset() const override { return {0, -static_cast<float>(std::round(static_cast<double>(scroll_)))}; }
+    Point targetContentOffset() const override { return {0, -targetScroll_}; }
     View* navigate(View* from, Direction direction) override;
 
 protected:

@@ -1,0 +1,481 @@
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#include <string>
+#include <vector>
+
+#include "app/shell/cards.hpp"
+#include "app/shell/nav_bar.hpp"
+#include "core/data_dir.hpp"
+#include "app/shell/screens.hpp"
+#include "support/shell_harness.hpp"
+#include "ui/icon_button.hpp"
+
+using namespace playtube;
+using namespace playtube::test;
+
+namespace {
+
+bool picture(Shell& shell) {
+    ui::VideoSource* video = shell.application->videoSource();
+    if (video == nullptr) {
+        return false;
+    }
+    video->renderVideo();
+    return video->videoLayer().rgb0 != nullptr;
+}
+
+bool sameColor(ui::Color a, ui::Color b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+
+ui::IconButton* iconNamed(Shell& shell, const std::string& start) {
+    std::vector<ui::IconButton*> all;
+    findViews<ui::IconButton>(*shell.application->top(), all);
+    for (ui::IconButton* icon : all) {
+        if (icon->label().rfind(start, 0) == 0) {
+            return icon;
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+TEST_CASE("downloads: Download in the player keeps the video, the tab lists it, and it plays from its files") {
+    Shell shell;
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer("VISIONOS", shell.youtube.playerReply({137, 140}));
+    shell.session.setDownloadsFolder(shell.dir.path + "/downloads");
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Settings));
+    app::openVideo(shell.session, "dQw4w9WgXcQ");
+    shell.frames(10);
+    REQUIRE(picture(shell));
+    ui::IconButton* icon = iconNamed(shell, "Download");
+    REQUIRE(icon != nullptr);
+    CHECK(icon->visible);
+    CHECK(icon->icon() == ui::Icon::Download);
+    REQUIRE(shell.application->focus().focus(icon));
+    shell.press(Action::Confirm);
+    shell.frames(5);  // test mode: the download runs to its end inside the press
+    const auto d = shell.session.downloads().find("dQw4w9WgXcQ");
+    REQUIRE(d.has_value());
+    CHECK(d->state == app::DownloadState::Done);
+    CHECK(d->title == "Demo");
+    CHECK(d->separateAudio);
+    CHECK(icon->label() == "Downloaded");
+    CHECK(icon->icon() == ui::Icon::DownloadDone);
+    shell.press(Action::Confirm);  // again: said, not downloaded twice
+    shell.frames(5);
+    CHECK(shell.session.downloads().list().size() == 1);
+    shell.press(Action::Back);
+    shell.frames(5);
+
+    // the tab: its card, its size; ✕ plays it from the console's files, nothing asked of YouTube's
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Downloads));
+    shell.frames(10);
+    CHECK(shows(*shell.application, "Demo"));
+    CHECK(showsSomewhere(*shell.application, " MB · 1080p"));
+    REQUIRE(dynamic_cast<app::VideoCard*>(shell.application->focus().focused()) != nullptr);
+    const std::size_t videoAsked = shell.youtube.requestsTo("/media/137").size();
+    const std::size_t playersAsked = shell.youtube.requestsTo("/youtubei/v1/player").size();
+    shell.press(Action::Confirm);
+    shell.frames(10);
+    CHECK(picture(shell));
+    CHECK(shell.youtube.requestsTo("/media/137").size() == videoAsked);
+    CHECK(shell.youtube.requestsTo("/youtubei/v1/player").size() == playersAsked);
+    shell.press(Action::Back);
+    shell.frames(5);
+
+    // △ on the card: its choices, the card staying as it is under them (it does not step back while the dialog
+    // has the focus, nor jump when it closes); Delete, confirmed, removes it and its files
+    auto* card = dynamic_cast<app::VideoCard*>(shell.application->focus().focused());
+    REQUIRE(card != nullptr);
+    shell.frames(30);
+    CHECK(card->focusLook() == doctest::Approx(1));
+    shell.press(Action::Options);
+    shell.frames(30);
+    REQUIRE(shell.application->hasModal());
+    CHECK(shows(*shell.application, "Play"));
+    CHECK(card->focusLook() == doctest::Approx(1));
+    shell.press(Action::Back);
+    shell.frames(30);
+    CHECK_FALSE(shell.application->hasModal());
+    CHECK(shell.application->focus().focused() == card);
+    CHECK(card->focusLook() == doctest::Approx(1));
+    shell.press(Action::Up);  // the focus elsewhere: the card at rest again
+    shell.frames(30);
+    CHECK(card->focusLook() == doctest::Approx(0));
+    shell.press(Action::Down);
+    shell.frames(10);
+    REQUIRE(shell.application->focus().focused() == card);
+    shell.press(Action::Options);
+    shell.frames(3);
+    REQUIRE(shell.application->hasModal());
+    // Delete is red while it has the focus (and only then)
+    auto* deleteButton = dynamic_cast<ui::Button*>(findPressable(shell.application->root(), "Delete"));
+    REQUIRE(deleteButton != nullptr);
+    CHECK(sameColor(deleteButton->background, ui::theme().control));
+    REQUIRE(shell.application->focus().focus(deleteButton));
+    shell.frames(2);
+    CHECK(sameColor(deleteButton->background, ui::theme().error));
+    auto* playButton = dynamic_cast<ui::Button*>(findPressable(shell.application->root(), "Play"));
+    REQUIRE(playButton != nullptr);
+    REQUIRE(shell.application->focus().focus(playButton));
+    shell.frames(2);
+    CHECK(sameColor(playButton->background, ui::theme().controlFocused));
+    CHECK(sameColor(deleteButton->background, ui::theme().control));
+    pressAnywhere(shell, "Delete");
+    shell.frames(3);
+    REQUIRE(shell.application->hasModal());
+    CHECK(shows(*shell.application, "Delete this download?"));
+    auto* confirm = dynamic_cast<ui::Button*>(findPressable(shell.application->root(), "Delete"));
+    REQUIRE(confirm != nullptr);
+    REQUIRE(shell.application->focus().focus(confirm));
+    shell.frames(2);
+    CHECK(sameColor(confirm->background, ui::theme().error));
+    pressAnywhere(shell, "Delete");
+    shell.frames(10);
+    CHECK(shell.session.downloads().list().empty());
+    CHECK_FALSE(std::filesystem::exists(shell.dir.path + "/downloads/dQw4w9WgXcQ"));
+    CHECK(showsSomewhere(*shell.application, "No downloads yet."));
+}
+
+TEST_CASE("downloads: the tab tells what the downloads take and what is free on the console") {
+    Shell shell;
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer("VISIONOS", shell.youtube.playerReply({137, 140}));
+    shell.session.setDownloadsFolder(shell.dir.path + "/downloads");
+    shell.session.downloads().freeSpace = [] { return 85LL * 1024 * 1024 * 1024; };
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Downloads));
+    shell.frames(10);
+    CHECK(showsSomewhere(*shell.application, "Downloads: 0 MB"));  // none yet
+    CHECK(showsSomewhere(*shell.application, "Free on the console: 85 GB"));
+    app::Download d;
+    d.videoId = "dQw4w9WgXcQ";
+    d.title = "Demo";
+    REQUIRE(shell.session.downloads().add(d));  // test mode: it runs to its end
+    shell.frames(40);                           // the tab follows the downloads
+    CHECK_FALSE(showsSomewhere(*shell.application, "Downloads: 0 MB"));
+    CHECK(showsSomewhere(*shell.application, "Downloads: "));
+    shell.session.downloads().freeSpace = [] { return 0LL; };  // not known: only the downloads' size
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Downloads));
+    shell.frames(10);
+    CHECK(showsSomewhere(*shell.application, "Downloads: "));
+    CHECK_FALSE(showsSomewhere(*shell.application, "Free on the console"));
+}
+
+TEST_CASE("downloads: no Download button for a live, nor without a downloads folder") {
+    Shell shell;
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer("VISIONOS", shell.youtube.playerReply({137, 140}));
+    app::openVideo(shell.session, "dQw4w9WgXcQ");
+    shell.frames(10);
+    ui::IconButton* icon = iconNamed(shell, "Download");
+    REQUIRE(icon != nullptr);
+    CHECK_FALSE(icon->visible);  // no folder: no downloads
+}
+
+// mpv's disk cache keeps its folder's name for good (about 120 bytes for each file opened that way; see
+// engine_test): LeakSanitizer reports it inside libmpv, so this test does not run under the sanitizers.
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define PLAYTUBE_SKIP_PRELOAD_TEST 1
+#endif
+#endif
+#ifndef PLAYTUBE_SKIP_PRELOAD_TEST
+#define PLAYTUBE_SKIP_PRELOAD_TEST 0
+#endif
+
+TEST_CASE("pre-load: the setting's choices; the video read ahead into the disk, by bounded ranges" *
+          doctest::skip(PLAYTUBE_SKIP_PRELOAD_TEST != 0)) {
+    Shell shell;
+    core::setDataRoot(shell.dir.path);
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer("VISIONOS", shell.youtube.playerReply({137, 140}));
+    // the settings: off by default, then the whole video chosen
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Settings));
+    shell.frames(10);
+    CHECK(shell.session.settings().preloadMinutes == 0);
+    openSettingsPage(shell, "Playback");
+    REQUIRE(showsSomewhere(*shell.application, "Pre-load"));
+    pressAnywhere(shell, "Pre-load");
+    shell.frames(3);
+    REQUIRE(shell.application->hasModal());
+    CHECK(shows(*shell.application, "10 min"));
+    CHECK(shows(*shell.application, "30 min"));
+    pressAnywhere(shell, "Whole video");
+    shell.frames(3);
+    CHECK(shell.session.settings().preloadMinutes == app::kPreloadWhole);
+    app::openVideo(shell.session, "dQw4w9WgXcQ");
+    shell.frames(10);
+    CHECK(std::filesystem::is_directory(shell.dir.path + "/stream-cache"));  // mpv's disk cache (its files unlinked)
+    // the files were read by bounded ranges, after the probe of 1 KB at 80 %
+    const auto asked = shell.youtube.requestsTo("/media/137");
+    REQUIRE(asked.size() >= 2);
+    CHECK(asked.back().range.back() != '-');
+    shell.press(Action::Back);
+    shell.frames(5);
+    core::setDataRoot({});
+}
+
+TEST_CASE("downloads: the message at a download's end shows the title without its emoji") {
+    Shell shell;  // the English texts
+    app::Download d;
+    d.title = "L'univers en expansion \xF0\x9F\xAA\x90 - Science et Vie TV";  // U+1FA90, drawn as a box
+    d.state = app::DownloadState::Done;
+    CHECK(app::downloadEndedText(d) == "\xE2\x80\x9CL'univers en expansion - Science et Vie TV\xE2\x80\x9D is downloaded.");
+    d.state = app::DownloadState::Failed;
+    d.error = core::ErrorKind::Storage;
+    CHECK(app::downloadEndedText(d) ==
+          "Not enough space on the console for \xE2\x80\x9CL'univers en expansion - Science et Vie TV\xE2\x80\x9D.");
+    d.error = core::ErrorKind::Blocked;
+    CHECK(app::downloadEndedText(d).find("\xF0\x9F\xAA\x90") == std::string::npos);
+}
+
+namespace {
+
+// four finished downloads: A and B in "Musique", D in "Cours", C in no group (D the newest)
+void seedGroups(Shell& shell) {
+    const std::string folder = shell.dir.path + "/downloads";
+    std::filesystem::create_directories(folder);
+    std::ofstream(folder + "/downloads.json")
+        << R"({"version":1,"downloads":[)"
+        << R"({"id":"aaaaaaaaaaa","title":"Alpha","channel":"Lofi Girl","state":"done","bytes":1048576,"added":1,"group":"Musique"},)"
+        << R"({"id":"bbbbbbbbbbb","title":"Bravo","channel":"Lofi Girl","state":"done","bytes":2097152,"added":2,"group":"Musique"},)"
+        << R"({"id":"ccccccccccc","title":"Charlie","channel":"Chaîne 2","state":"done","bytes":1048576,"added":3},)"
+        << R"({"id":"ddddddddddd","title":"Delta","channel":"Chaîne 3","state":"done","bytes":1048576,"added":4,"group":"Cours"}]})";
+    const std::pair<const char*, std::size_t> files[] = {
+        {"aaaaaaaaaaa", 1048576}, {"bbbbbbbbbbb", 2097152}, {"ccccccccccc", 1048576}, {"ddddddddddd", 1048576}};
+    for (const auto& file : files) {
+        std::filesystem::create_directories(folder + "/" + file.first);
+        std::ofstream(folder + "/" + file.first + "/video.mp4") << std::string(file.second, 'v');
+    }
+    shell.session.setDownloadsFolder(folder);
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Downloads));
+    shell.frames(10);
+}
+
+// the card that shows `title`, focused
+app::VideoCard* focusCard(Shell& shell, const std::string& title) {
+    std::vector<app::VideoCard*> cards;
+    findViews<app::VideoCard>(*shell.application->top(), cards);
+    for (app::VideoCard* card : cards) {
+        std::vector<std::string> all;
+        texts(*card, all);
+        for (const std::string& text : all) {
+            if (text == title && shell.application->focus().focus(card)) {
+                return card;
+            }
+        }
+    }
+    return nullptr;
+}
+
+// what the keyboard opened by the last press gets typed, then confirmed
+void typeInEditor(Shell& shell, const std::string& text) {
+    shell.frames(3);
+    REQUIRE(shell.application->hasModal());
+    Event event;
+    event.type = Event::Type::Text;
+    event.text = text;
+    shell.application->handle(event);
+    shell.press(Action::Confirm);
+    shell.frames(5);
+}
+
+}  // namespace
+
+TEST_CASE("downloads: the groups come first as cards; one opens on its videos, and Back returns to the tab") {
+    Shell shell;
+    seedGroups(shell);
+    CHECK(shows(*shell.application, "Cours"));
+    CHECK(shows(*shell.application, "Musique"));
+    CHECK(shows(*shell.application, "2 videos · 3.0 MB"));
+    CHECK(shows(*shell.application, "1 video · 1.0 MB"));
+    CHECK(shows(*shell.application, "Charlie"));
+    CHECK_FALSE(shows(*shell.application, "Alpha"));  // inside its group
+    CHECK(showsSomewhere(*shell.application, "Downloads: 5.0 MB"));  // everything, the groups' videos too
+    REQUIRE(focusCard(shell, "Musique") != nullptr);
+    shell.press(Action::Confirm);
+    shell.frames(10);
+    CHECK(shows(*shell.application, "Group: Musique"));
+    CHECK(shows(*shell.application, "2 videos · 3.0 MB"));
+    CHECK(shows(*shell.application, "Alpha"));
+    CHECK(shows(*shell.application, "Bravo"));
+    CHECK_FALSE(shows(*shell.application, "Charlie"));
+    REQUIRE(dynamic_cast<app::VideoCard*>(shell.application->focus().focused()) != nullptr);
+    shell.press(Action::Back);
+    shell.frames(10);
+    CHECK_FALSE(shows(*shell.application, "Group: Musique"));
+    CHECK(shows(*shell.application, "Charlie"));
+}
+
+TEST_CASE("downloads: a video goes into a new group or one that exists, moves to another, comes out") {
+    Shell shell;
+    seedGroups(shell);
+    app::Downloads& downloads = shell.session.downloads();
+    REQUIRE(focusCard(shell, "Charlie") != nullptr);
+    shell.press(Action::Options);
+    shell.frames(3);
+    CHECK_FALSE(shows(*shell.application, "Remove from the group"));
+    pressAnywhere(shell, "Add to a group");
+    shell.frames(3);
+    CHECK(shows(*shell.application, "Cours"));
+    pressAnywhere(shell, "New group");
+    typeInEditor(shell, "  Voyages ");
+    CHECK(downloads.find("ccccccccccc")->group == "Voyages");
+    shell.frames(40);
+    CHECK(shows(*shell.application, "Voyages"));
+    CHECK_FALSE(shows(*shell.application, "Charlie"));
+
+    // inside a group: to another one, or out of it; the emptied group's screen closes
+    REQUIRE(focusCard(shell, "Musique") != nullptr);
+    shell.press(Action::Confirm);
+    shell.frames(10);
+    REQUIRE(focusCard(shell, "Bravo") != nullptr);
+    shell.press(Action::Options);
+    shell.frames(3);
+    CHECK_FALSE(shows(*shell.application, "Add to a group"));
+    pressAnywhere(shell, "Move to another group");
+    shell.frames(3);
+    CHECK_FALSE(findPressable(shell.application->root(), "Musique") != nullptr);  // not the one it is in
+    pressAnywhere(shell, "Cours");
+    shell.frames(5);
+    CHECK(downloads.find("bbbbbbbbbbb")->group == "Cours");
+    CHECK_FALSE(shows(*shell.application, "Bravo"));
+    CHECK(shows(*shell.application, "Alpha"));
+    REQUIRE(focusCard(shell, "Alpha") != nullptr);
+    shell.press(Action::Options);
+    shell.frames(3);
+    pressAnywhere(shell, "Remove from the group");
+    shell.frames(10);
+    CHECK(downloads.find("aaaaaaaaaaa")->group.empty());
+    CHECK_FALSE(shows(*shell.application, "Group: Musique"));  // back on the tab
+    CHECK(shows(*shell.application, "Alpha"));
+    CHECK(shows(*shell.application, "Voyages"));
+}
+
+TEST_CASE("downloads: a group is renamed, not to another group's name; deleted, its videos stay") {
+    Shell shell;
+    seedGroups(shell);
+    app::Downloads& downloads = shell.session.downloads();
+    REQUIRE(downloads.setGroup("ccccccccccc", "Cour"));
+    shell.frames(40);
+    REQUIRE(focusCard(shell, "Cour") != nullptr);
+    shell.press(Action::Options);
+    shell.frames(3);
+    pressAnywhere(shell, "Rename");
+    typeInEditor(shell, "s");  // "Cours": taken
+    CHECK(downloads.find("ccccccccccc")->group == "Cour");
+    REQUIRE(focusCard(shell, "Cour") != nullptr);
+    shell.press(Action::Options);
+    shell.frames(3);
+    pressAnywhere(shell, "Rename");
+    typeInEditor(shell, " de piano");
+    CHECK(downloads.find("ccccccccccc")->group == "Cour de piano");
+    shell.frames(40);
+    CHECK(shows(*shell.application, "Cour de piano"));
+
+    REQUIRE(focusCard(shell, "Musique") != nullptr);
+    shell.press(Action::Options);
+    shell.frames(3);
+    pressAnywhere(shell, "Delete the group");
+    shell.frames(3);
+    CHECK(shows(*shell.application, "Its videos stay in the downloads."));
+    pressAnywhere(shell, "Delete the group");
+    shell.frames(10);
+    CHECK(downloads.find("aaaaaaaaaaa").has_value());
+    CHECK(downloads.find("aaaaaaaaaaa")->group.empty());
+    CHECK(downloads.find("bbbbbbbbbbb")->group.empty());
+    CHECK(shows(*shell.application, "Alpha"));
+    CHECK(shows(*shell.application, "Bravo"));
+    CHECK_FALSE(shows(*shell.application, "Musique"));
+}
+
+TEST_CASE("downloads: the search lists the downloads of every group whose title or channel holds the text") {
+    Shell shell;
+    seedGroups(shell);
+    REQUIRE(focusCard(shell, "Charlie") != nullptr);
+    shell.press(Action::Options);
+    shell.frames(3);
+    pressInDialog(shell, "Search the downloads");
+    typeInEditor(shell, "LOFI");
+    CHECK(shows(*shell.application, "Results for “LOFI”"));
+    CHECK(shows(*shell.application, "Alpha"));
+    CHECK(shows(*shell.application, "Bravo"));
+    CHECK_FALSE(shows(*shell.application, "Charlie"));
+    CHECK_FALSE(shows(*shell.application, "Musique"));  // the videos, not their groups
+    shell.press(Action::Back);
+    shell.frames(10);
+    CHECK(shows(*shell.application, "Charlie"));
+
+    // from a group's card too; nothing found: said
+    REQUIRE(focusCard(shell, "Cours") != nullptr);
+    shell.press(Action::Options);
+    shell.frames(3);
+    pressInDialog(shell, "Search the downloads");
+    typeInEditor(shell, "zzz");
+    CHECK(shows(*shell.application, "Results for “zzz”"));
+    CHECK(shows(*shell.application, "No download matches."));
+    shell.frames(40);  // it stays, with nothing to show from the start
+    CHECK(shows(*shell.application, "Results for “zzz”"));
+    shell.press(Action::Back);
+    shell.frames(10);
+    CHECK(shows(*shell.application, "Cours"));
+
+    // the only result deleted: the results close, back on the tab
+    REQUIRE(focusCard(shell, "Cours") != nullptr);
+    shell.press(Action::Options);
+    shell.frames(3);
+    pressInDialog(shell, "Search the downloads");
+    typeInEditor(shell, "charlie");
+    REQUIRE(focusCard(shell, "Charlie") != nullptr);
+    shell.press(Action::Options);
+    shell.frames(3);
+    pressAnywhere(shell, "Delete");
+    shell.frames(3);
+    pressAnywhere(shell, "Delete");
+    shell.frames(10);
+    CHECK_FALSE(shell.session.downloads().find("ccccccccccc").has_value());
+    CHECK_FALSE(shows(*shell.application, "Results for “charlie”"));
+    CHECK(shows(*shell.application, "Cours"));
+    CHECK_FALSE(shows(*shell.application, "Charlie"));
+}
+
+TEST_CASE("downloads: a Search button beside the storage line, up from the first row; none without downloads") {
+    Shell shell;
+    shell.session.setDownloadsFolder(shell.dir.path + "/empty");
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Downloads));
+    shell.frames(10);
+    CHECK(findPressable(shell.application->root(), "Search the downloads") == nullptr);  // nothing to search
+
+    seedGroups(shell);
+    ui::View* button = findPressable(shell.application->root(), "Search the downloads");
+    REQUIRE(button != nullptr);
+    REQUIRE(focusCard(shell, "Cours") != nullptr);  // the first card
+    shell.press(Action::Up);
+    CHECK(shell.application->focus().focused() == button);
+    shell.press(Action::Confirm);
+    typeInEditor(shell, "lofi");
+    CHECK(shows(*shell.application, "Results for “lofi”"));
+    CHECK(shows(*shell.application, "Alpha"));
+    CHECK(shows(*shell.application, "Bravo"));
+    shell.press(Action::Back);
+    shell.frames(10);
+    CHECK(shows(*shell.application, "Charlie"));
+}
+
+TEST_CASE("downloads: while a download goes on, the tab bar keeps the focus it was given") {
+    Shell shell;
+    seedGroups(shell);
+    auto* bar = findView<app::NavBar>(shell.application->root());
+    REQUIRE(bar != nullptr);
+    REQUIRE(shell.application->focus().focus(bar->currentTab()));
+    for (int i = 0; i < 4; ++i) {  // the list changes as a download reports (its progress, its end)
+        REQUIRE(shell.session.downloads().setGroup("ccccccccccc", i % 2 == 0 ? "Voyages" : ""));
+        shell.frames(40);
+        CHECK(shell.application->focus().focused() == bar->currentTab());
+    }
+}

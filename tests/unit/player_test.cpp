@@ -1,4 +1,7 @@
+#include <fstream>
 #include <doctest/doctest.h>
+
+#include <SDL.h>
 
 #include <chrono>
 #include <memory>
@@ -7,10 +10,13 @@
 #include <utility>
 #include <vector>
 
+#include "app/shell/description_panel.hpp"
 #include "app/shell/chrome.hpp"
 #include "app/shell/player_settings.hpp"
 #include "app/shell/screens.hpp"
+#include "app/shell/segment_bar.hpp"
 #include "app/shell/trickplay_preview.hpp"
+#include "platform/events.hpp"
 #include "support/shell_harness.hpp"
 #include "ui/image_view.hpp"
 #include "ui/video_source.hpp"
@@ -53,6 +59,17 @@ std::vector<std::string> rowLabels(Shell& shell) {
         labels.push_back(icon->label());
     }
     return labels;
+}
+
+// the player's timeline when it has the focus, else null
+app::SegmentBar* focusedTimeline(Shell& shell) {
+    return dynamic_cast<app::SegmentBar*>(shell.application->focus().focused());
+}
+
+app::SegmentBar* timelineOf(Shell& shell) {
+    std::vector<app::SegmentBar*> all;
+    findViews<app::SegmentBar>(*shell.application->top(), all);
+    return all.empty() ? nullptr : all.front();
 }
 
 ui::IconButton* focusedIcon(Shell& shell) {
@@ -181,12 +198,16 @@ TEST_CASE("player: ↓ puts the focus on Play/Pause, → moves along the row, �
     shell.frames(10);
     REQUIRE(picture(shell));
     CHECK(focusedIcon(shell) == nullptr);  // the bar shows, the row waits
+    shell.press(Action::Down);  // the timeline first (1.7), then the row
     shell.press(Action::Down);
     REQUIRE(focusedIcon(shell) != nullptr);
     CHECK(focusedIcon(shell)->label() == "Play");  // paused on its first picture in tests
     shell.press(Action::Right);
     REQUIRE(focusedIcon(shell) != nullptr);
     CHECK(focusedIcon(shell)->label() == "Comments");
+    shell.press(Action::Right);
+    REQUIRE(focusedIcon(shell) != nullptr);
+    CHECK(focusedIcon(shell)->label() == "Description");
     shell.press(Action::Right);
     shell.press(Action::Right);
     shell.press(Action::Right);
@@ -198,12 +219,15 @@ TEST_CASE("player: ↓ puts the focus on Play/Pause, → moves along the row, �
     shell.press(Action::Back);  // leaves the row, not the player
     CHECK(focusedIcon(shell) == nullptr);
     CHECK(shell.application->videoSource() != nullptr);
-    shell.press(Action::Right);  // seeks again
+    shell.press(Action::Right);  // seeks again, 2 s a press: to the clip's last second
+    shell.press(Action::Right);
     CHECK(shows(*shell.application, "0:03"));
+    shell.press(Action::Left);
     shell.press(Action::Left);
     CHECK(shows(*shell.application, "0:00"));
     CHECK(focusedIcon(shell) == nullptr);
     // ✕ on Play plays: the icon and its name become Pause, and back
+    shell.press(Action::Down);  // the timeline, then the row
     shell.press(Action::Down);
     shell.press(Action::Confirm);
     REQUIRE(focusedIcon(shell) != nullptr);
@@ -218,6 +242,152 @@ TEST_CASE("player: ↓ puts the focus on Play/Pause, → moves along the row, �
     CHECK(shell.application->videoSource() == nullptr);
 }
 
+TEST_CASE("player: \xE2\x86\x93 from the row opens the suggestions; \xE2\x86\x91 and \xE2\x97\x8B go back to the row; a card plays its video") {
+    Shell shell;
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer("VISIONOS", shell.youtube.playerReply({137, 140}));
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Settings));
+    app::openVideo(shell.session, "dQw4w9WgXcQ");
+    shell.frames(10);
+    REQUIRE(picture(shell));
+    CHECK_FALSE(shows(*shell.application, "Suggestions"));
+    shell.press(Action::Down);  // the timeline first (1.7), then the row
+    shell.press(Action::Down);
+    REQUIRE(focusedIcon(shell) != nullptr);
+    shell.press(Action::Down);  // from the row: the related videos, the focus on the first
+    shell.frames(3);
+    auto* first = dynamic_cast<app::VideoCard*>(shell.application->focus().focused());
+    REQUIRE(first != nullptr);
+    CHECK(shows(*shell.application, "Suggestions"));
+    shell.press(Action::Right);
+    shell.frames(3);
+    auto* second = dynamic_cast<app::VideoCard*>(shell.application->focus().focused());
+    REQUIRE(second != nullptr);
+    CHECK(second != first);
+    shell.press(Action::Down);  // nothing under them
+    CHECK(shell.application->focus().focused() == second);
+    shell.press(Action::Up);
+    shell.frames(3);
+    REQUIRE(focusedIcon(shell) != nullptr);
+    CHECK_FALSE(shows(*shell.application, "Suggestions"));
+    shell.press(Action::Down);
+    shell.frames(3);
+    REQUIRE(dynamic_cast<app::VideoCard*>(shell.application->focus().focused()) != nullptr);
+    shell.press(Action::Back);  // to the row, not out of the player
+    shell.frames(3);
+    REQUIRE(focusedIcon(shell) != nullptr);
+    CHECK(shell.application->videoSource() != nullptr);
+    // \u25B3 on a card queues it, and the row gets its Queue icon
+    shell.press(Action::Down);
+    shell.frames(3);
+    shell.press(Action::Options);  // the first card (the fake's second is a live, which cannot be queued)
+    CHECK(shell.session.watchQueue().size() == 1);
+    picture(shell);  // a frame of the player
+    shell.press(Action::Up);
+    shell.frames(3);
+    CHECK(findPressable(shell.application->root(), "Queue (1)") != nullptr);
+    shell.session.watchQueue().clear();
+    // a card: its video in place of this one
+    shell.press(Action::Down);
+    shell.frames(3);
+    const std::size_t asked = shell.youtube.requestsTo("/youtubei/v1/player").size();
+    shell.press(Action::Confirm);
+    shell.frames(10);
+    const auto requests = shell.youtube.requestsTo("/youtubei/v1/player");
+    REQUIRE(requests.size() > asked);
+    CHECK(requests.back().body.find("dQw4w9WgXcQ") == std::string::npos);
+    CHECK(shell.application->depth() == 2);  // replaced, not stacked
+}
+
+TEST_CASE("player: Description opens the video's text in a panel; \xE2\x97\x8B goes back to its icon") {
+    Shell shell;
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer("VISIONOS", shell.youtube.playerReply({137, 140}));
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Settings));
+    app::openVideo(shell.session, "dQw4w9WgXcQ");
+    shell.frames(10);
+    REQUIRE(picture(shell));
+    pressAnywhere(shell, "Description");
+    shell.frames(3);
+    REQUIRE(shell.application->hasModal());
+    CHECK(showsSomewhere(*shell.application, "A demo clip."));
+    CHECK(showsSomewhere(*shell.application, "Second part."));
+    CHECK(shell.application->videoSource() != nullptr);  // the video plays on
+    backToIcon(shell, "Description");
+}
+
+TEST_CASE("description: cut in pieces of a few lines at line ends; blank lines between pieces dropped") {
+    using Pieces = std::vector<std::string>;
+    CHECK(app::descriptionPieces("", 3, 100).empty());
+    CHECK(app::descriptionPieces("\n\n", 3, 100).empty());
+    CHECK(app::descriptionPieces("one", 3, 100) == Pieces{"one"});
+    CHECK(app::descriptionPieces("a\nb\nc\nd", 3, 100) == Pieces{"a\nb\nc", "d"});
+    CHECK(app::descriptionPieces("a\nb\nc\n\n\nd\r\ne", 3, 100) == Pieces{"a\nb\nc", "d\ne"});
+    CHECK(app::descriptionPieces("a\n\nb", 3, 100) == Pieces{"a\n\nb"});  // a blank line inside a piece stays
+    CHECK(app::descriptionPieces("aaaa\nbbbb\ncc", 3, 9) == Pieces{"aaaa\nbbbb", "cc"});  // 9 bytes fit
+    CHECK(app::descriptionPieces(std::string(50, 'x'), 3, 10) == Pieces{std::string(50, 'x')});  // one long line
+}
+
+TEST_CASE("player: the speed and the subtitles last chosen stay for the next videos, and across a restart") {
+    Shell shell;
+    shell.youtube.servePlayableMedia();
+    std::string reply = shell.youtube.playerReply({137, 140});
+    reply.insert(reply.size() - 1, R"(,"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[{"baseUrl":")" +
+                                       shell.youtube.baseUrl() +
+                                       R"(/captions?lang=en","languageCode":"en-GB","name":{"simpleText":"English"}}]}})");
+    shell.youtube.setPlayer("VISIONOS", reply);
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Settings));
+    app::openVideo(shell.session, "dQw4w9WgXcQ");
+    shell.frames(10);
+    REQUIRE(picture(shell));
+    shell.press(Action::Down);
+    pressAnywhere(shell, "Settings");
+    pressAnywhere(shell, "Speed");
+    pressAnywhere(shell, "0.75\xC3\x97");
+    shell.frames(3);
+    CHECK(shell.session.settings().speedPercent == 75);
+    shell.press(Action::Back);
+    shell.frames(3);
+    pressAnywhere(shell, "Subtitles");
+    pressAnywhere(shell, "English");
+    shell.frames(3);
+    CHECK(shell.session.settings().captionLanguage == "en-GB");
+    // another video: both are there without asking
+    app::openVideo(shell.session, "YIKgZVcUOhY");
+    shell.frames(10);
+    REQUIRE(picture(shell));
+    shell.press(Action::Down);
+    pressAnywhere(shell, "Settings");
+    bool kept = false;
+    for (const auto& row : settingRows(shell)) {
+        kept = kept || (row.first == "Speed" && row.second == "0.75\xC3\x97");
+    }
+    CHECK(kept);
+    shell.press(Action::Back);
+    shell.frames(3);
+    pressAnywhere(shell, "Subtitles");
+    REQUIRE(shell.application->hasModal());
+    auto* chosen = dynamic_cast<ui::Button*>(shell.application->focus().focused());
+    std::vector<std::string> labels;
+    if (shell.application->focus().focused() != nullptr) {
+        texts(*shell.application->focus().focused(), labels);
+    }
+    REQUIRE_FALSE(labels.empty());
+    CHECK(labels.front() == "English");  // the chooser opens on the kept language
+    (void)chosen;
+    // kept in the file, and read back; a speed the player does not offer or a strange tag is not
+    const app::Settings saved = app::loadSettings(shell.dir.path + "/settings.json");
+    CHECK(saved.speedPercent == 75);
+    CHECK(saved.captionLanguage == "en-GB");
+    test::ShellDir dir;
+    {
+        std::ofstream out(dir.path + "/settings.json");
+        out << R"({"speedPercent":333,"captionLanguage":"<script>"})";
+    }
+    CHECK(app::loadSettings(dir.path + "/settings.json").speedPercent == 100);
+    CHECK(app::loadSettings(dir.path + "/settings.json").captionLanguage.empty());
+}
+
 TEST_CASE("player: Settings opens its panel, the values shown; \xE2\x97\x8B goes back to the Settings icon") {
     Shell shell;
     shell.youtube.servePlayableMedia();
@@ -226,8 +396,9 @@ TEST_CASE("player: Settings opens its panel, the values shown; \xE2\x97\x8B goes
     app::openVideo(shell.session, "dQw4w9WgXcQ");
     shell.frames(10);
     REQUIRE(picture(shell));
+    shell.press(Action::Down);  // the timeline first (1.7), then the row
     shell.press(Action::Down);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         shell.press(Action::Right);
     }
     REQUIRE(focusedIcon(shell) != nullptr);
@@ -421,6 +592,62 @@ TEST_CASE("player: OPTIONS puts the focus on the row and takes it back, as △ d
     CHECK(shell.application->videoSource() == nullptr);
 }
 
+TEST_CASE("player: \xE2\x97\x8B or \xE2\x86\x91 on the row hides the bar at once, without leaving the video") {
+    Shell shell;
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer("VISIONOS", shell.youtube.playerReply({137, 140}));
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Settings));
+    app::openVideo(shell.session, "dQw4w9WgXcQ");
+    shell.frames(10);
+    REQUIRE(picture(shell));
+    shell.press(Action::Down);  // the timeline
+    shell.press(Action::Down);  // the row
+    shell.press(Action::Confirm);  // Play: the bar would hide by itself only after its delay
+    REQUIRE(focusedIcon(shell) != nullptr);
+    CHECK(shows(*shell.application, "Demo"));
+    shell.press(Action::Back);
+    picture(shell);
+    CHECK(focusedIcon(shell) == nullptr);
+    CHECK_FALSE(shows(*shell.application, "Demo"));  // hidden now, not 4 s later
+    CHECK(shell.application->videoSource() != nullptr);
+    shell.press(Action::Down);  // the timeline, then the row again
+    shell.press(Action::Down);
+    REQUIRE(focusedIcon(shell) != nullptr);
+    CHECK(shows(*shell.application, "Demo"));
+    shell.press(Action::Up);  // one level up: the timeline (1.7), then everything hides
+    CHECK(focusedTimeline(shell) != nullptr);
+    shell.press(Action::Up);
+    picture(shell);
+    CHECK(focusedIcon(shell) == nullptr);
+    CHECK(focusedTimeline(shell) == nullptr);
+    CHECK_FALSE(shows(*shell.application, "Demo"));
+    CHECK(shell.application->videoSource() != nullptr);
+    shell.press(Action::Back);  // on the video: it leaves
+    CHECK(shell.application->videoSource() == nullptr);
+}
+
+TEST_CASE("player: no white frame grows around the video when it opens, nor when the bar is hidden") {
+    Shell shell;
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer("VISIONOS", shell.youtube.playerReply({137, 140}));
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Settings));
+    shell.frames(5);
+    app::openVideo(shell.session, "dQw4w9WgXcQ");  // from a settings row, which had the frame
+    for (int i = 0; i < 20; ++i) {
+        shell.frames(1);
+        CHECK_FALSE(shell.application->focusRingShown());
+    }
+    REQUIRE(picture(shell));
+    shell.press(Action::Down);  // the timeline first (1.7), then the row
+    shell.press(Action::Down);
+    REQUIRE(focusedIcon(shell) != nullptr);
+    shell.press(Action::Back);  // the bar hides: the focus is on the video itself
+    for (int i = 0; i < 20; ++i) {
+        shell.frames(1);
+        CHECK_FALSE(shell.application->focusRingShown());
+    }
+}
+
 TEST_CASE("player: playing, the bar stays past its delay while the row has the focus, and hides once it is left") {
     Shell shell;
     shell.youtube.servePlayableMedia();
@@ -429,6 +656,7 @@ TEST_CASE("player: playing, the bar stays past its delay while the row has the f
     app::openVideo(shell.session, "dQw4w9WgXcQ");
     shell.frames(10);
     REQUIRE(picture(shell));
+    shell.press(Action::Down);  // the timeline first (1.7), then the row
     shell.press(Action::Down);
     shell.press(Action::Confirm);  // Play: it plays
     REQUIRE(focusedIcon(shell) != nullptr);
@@ -459,6 +687,7 @@ TEST_CASE("player: with the next video's card shown and the row focused, ◯ can
     REQUIRE(picture(shell));
     picture(shell);
     REQUIRE(shows(*shell.application, "Up next"));
+    shell.press(Action::Down);  // the timeline first (1.7), then the row
     shell.press(Action::Down);
     REQUIRE(focusedIcon(shell) != nullptr);
     shell.press(Action::Back);  // the card first
@@ -544,14 +773,14 @@ TEST_CASE("player: signed out, the row has Play, Comments, Subscribe (on the con
         app::openVideo(shell.session, "dQw4w9WgXcQ");
         shell.frames(10);
         REQUIRE(picture(shell));
-        CHECK(rowLabels(shell) == Labels{"Play", "Comments", "Subscribe", "Channel", "Settings"});
+        CHECK(rowLabels(shell) == Labels{"Play", "Comments", "Description", "Subscribe", "Channel", "Settings"});
         CHECK(shows(*shell.application, "Lofi Girl \xC2\xB7 19M likes \xC2\xB7 521K dislikes"));
         CHECK(findPressable(shell.application->root(), "Like") == nullptr);
         CHECK(findPressable(shell.application->root(), "Save") == nullptr);
         // without an account the bell follows the channel on the console, and nothing is sent
         pressAnywhere(shell, "Subscribe");
         CHECK(shell.session.library().follows("UCSJ4gkVC6NrvII8umztf0Ow"));
-        CHECK(rowLabels(shell) == Labels{"Play", "Comments", "Subscribed", "Channel", "Settings"});
+        CHECK(rowLabels(shell) == Labels{"Play", "Comments", "Description", "Subscribed", "Channel", "Settings"});
         CHECK(shell.youtube.requestsTo("/youtubei/v1/subscription/subscribe").empty());
         REQUIRE(shell.session.library().watched().size() == 1);  // and the video is in the console's history
         CHECK(shell.session.library().watched()[0].video.id == "dQw4w9WgXcQ");
@@ -565,7 +794,7 @@ TEST_CASE("player: signed out, the row has Play, Comments, Subscribe (on the con
         app::openVideo(shell.session, "dQw4w9WgXcQ");
         shell.frames(10);
         REQUIRE(picture(shell));
-        CHECK(rowLabels(shell) == Labels{"Play", "Comments", "Subscribe", "Channel", "Subtitles", "Settings"});
+        CHECK(rowLabels(shell) == Labels{"Play", "Comments", "Description", "Subscribe", "Channel", "Subtitles", "Settings"});
         shell.press(Action::Down);
         pressAnywhere(shell, "Subtitles");
         REQUIRE(shell.application->hasModal());
@@ -583,7 +812,7 @@ TEST_CASE("player: signed in, Like, Dislike, Save and Subscribe join the row, wi
     app::openVideo(shell.session, "dQw4w9WgXcQ");
     shell.frames(10);
     REQUIRE(picture(shell));
-    CHECK(rowLabels(shell) == Labels{"Play", "Like \xC2\xB7 19\xC2\xA0M", "Dislike \xC2\xB7 521K", "Comments", "Save",
+    CHECK(rowLabels(shell) == Labels{"Play", "Like \xC2\xB7 19\xC2\xA0M", "Dislike \xC2\xB7 521K", "Comments", "Description", "Save",
                                      "Subscribe", "Channel", "Settings"});
     CHECK(shows(*shell.application, "Lofi Girl"));  // the counts are on the buttons
 }
@@ -596,7 +825,7 @@ TEST_CASE("player: From the start after Play when resumed; the queue before Chan
         shell.session.progress().set("dQw4w9WgXcQ", 125, 600, 2);
         app::openVideo(shell.session, "dQw4w9WgXcQ");
         shell.frames(10);
-        CHECK(rowLabels(shell) == Labels{"Play", "From the start", "Comments", "Subscribe", "Channel", "Settings"});
+        CHECK(rowLabels(shell) == Labels{"Play", "From the start", "Comments", "Description", "Subscribe", "Channel", "Settings"});
     }
     SUBCASE("a queue") {
         youtube::Video queued;
@@ -605,7 +834,7 @@ TEST_CASE("player: From the start after Play when resumed; the queue before Chan
         shell.session.watchQueue().push_back(queued);
         app::openVideo(shell.session, "dQw4w9WgXcQ");
         shell.frames(10);
-        CHECK(rowLabels(shell) == Labels{"Play", "Comments", "Subscribe", "Queue (1)", "Channel", "Settings"});
+        CHECK(rowLabels(shell) == Labels{"Play", "Comments", "Description", "Subscribe", "Queue (1)", "Channel", "Settings"});
         shell.press(Action::Down);
         pressAnywhere(shell, "Queue (1)");
         REQUIRE(shell.application->hasModal());
@@ -623,10 +852,17 @@ TEST_CASE("player: From the start after Play when resumed; the queue before Chan
         app::openVideo(shell.session, "dQw4w9WgXcQ");
         shell.frames(10);
         picture(shell);
-        CHECK(rowLabels(shell) == Labels{"Play", "Live chat", "Comments", "Subscribe", "Channel", "Settings"});
+        CHECK(rowLabels(shell) == Labels{"Play", "Live chat", "Comments", "Description", "Subscribe", "Channel", "Settings"});
         CHECK(shows(*shell.application, "LIVE"));
         CHECK_FALSE(showsSomewhere(*shell.application, "Ends at"));
         CHECK_FALSE(showsSomewhere(*shell.application, "0:00"));
+        shell.press(Action::Down);  // a live has no timeline: the icons at once
+        CHECK(focusedTimeline(shell) == nullptr);
+        REQUIRE(focusedIcon(shell) != nullptr);
+        shell.press(Action::Up);  // and back to the video alone
+        CHECK(focusedIcon(shell) == nullptr);
+        CHECK(focusedTimeline(shell) == nullptr);
+        CHECK(shell.application->videoSource() != nullptr);
         shell.press(Action::Down);
         pressAnywhere(shell, "Live chat");
         REQUIRE(shell.application->hasModal());
@@ -639,6 +875,38 @@ TEST_CASE("player: From the start after Play when resumed; the queue before Chan
         CHECK(settingRows(shell) == Rows{{"Volume", "100 %"}, {"Picture", "Whole picture"}});
         backToIcon(shell, "Settings");
     }
+}
+
+TEST_CASE("player: Down on a live before its streams arrive: once they do, the icons have the focus, not a hidden timeline") {
+    Shell shell;
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer(
+        "VISIONOS", R"({"playabilityStatus":{"status":"OK"},"videoDetails":{"title":"Live","isLive":true,)"
+                    R"("channelId":"UCSJ4gkVC6NrvII8umztf0Ow"},"streamingData":{"hlsManifestUrl":")" +
+                        shell.youtube.baseUrl() + R"(/hls/live.m3u8"}})");
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Settings));
+    shell.session.synchronous = false;  // the streams come from a worker, after the Down
+    app::openVideo(shell.session, "dQw4w9WgXcQ");
+    Event down;
+    down.type = Event::Type::ActionDown;
+    down.action = Action::Down;
+    shell.application->handle(down);  // no frame yet: nothing is known of the video
+    CHECK(focusedTimeline(shell) != nullptr);
+    // the streams already asked for still come back through the main queue; from here mpv starts silent as in the
+    // other tests (its default sound output, where no sound card answers, is SDL's, which leaks at exit)
+    shell.session.synchronous = true;
+    for (int i = 0; i < 300 && !shows(*shell.application, "LIVE"); ++i) {
+        shell.frames(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(shows(*shell.application, "LIVE"));
+    CHECK(focusedTimeline(shell) == nullptr);
+    CHECK(focusedIcon(shell) != nullptr);
+    for (int i = 0; i < 50; ++i) {  // what else the player asked for comes back before the shell goes
+        shell.frames(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    shell.session.synchronous = true;
 }
 
 TEST_CASE("player: the comments in a panel over the playing video; a comment's replies; \xE2\x97\x8B closes it") {
@@ -785,7 +1053,7 @@ TEST_CASE("player: ◯ on the error leaves the player (no dead screen behind a d
     shell.frames(5);
     CHECK_FALSE(shell.application->hasModal());
     CHECK(shell.application->videoSource() == nullptr);
-    CHECK(shows(*shell.application, "Accent colour"));  // back on the settings
+    CHECK(shows(*shell.application, "Display"));  // back on the settings' cards
 }
 
 TEST_CASE("player: a refusal without YouTube's words says only that YouTube refused it") {
@@ -934,6 +1202,62 @@ TEST_CASE("player: a video's chapters show their title in the bar") {
     REQUIRE(picture(shell));
     CHECK((showsSomewhere(*shell.application, "Intro") || showsSomewhere(*shell.application, "Middle") ||
            showsSomewhere(*shell.application, "End")));  // the 4 s clip plays on in real time
+    shell.press(Action::Back);
+}
+
+// issue #24: Left / Right fine (2 s), L1 / R1 the 10 s jumps, L2 / R2 the chapters (L1 / R1's before 1.7.1)
+TEST_CASE("player: L2 / R2 go to the previous / next chapter, L1 / R1 move 10 s") {
+    Shell shell;
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer("VISIONOS", shell.youtube.playerReply({137, 140}));
+    shell.youtube.setChapters({{0, "Intro"}, {2000, "Middle"}, {3000, "End"}});  // milliseconds
+    shell.session.settings().sponsorBlock = false;  // the fake's segment 0-5 s would skip the 4 s clip to its end
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Settings));
+    app::openVideo(shell.session, "dQw4w9WgXcQ");
+    shell.frames(10);
+    REQUIRE(picture(shell));
+    // the bar follows a chapter seek at the next picture (as on the console, where every frame asks for one)
+    shell.press(Action::R2);  // from the clip's first second (it plays in real time): the next chapter
+    picture(shell);
+    CHECK(shows(*shell.application, "0:02"));
+    CHECK(showsSomewhere(*shell.application, "Middle"));
+    shell.press(Action::R2);
+    picture(shell);
+    CHECK(shows(*shell.application, "0:03"));
+    CHECK(showsSomewhere(*shell.application, "End"));
+    shell.press(Action::L2);  // within the first 3 s of End: the chapter before it
+    picture(shell);
+    CHECK(shows(*shell.application, "0:02"));
+    CHECK(showsSomewhere(*shell.application, "Middle"));
+    shell.press(Action::R1);
+    CHECK(shows(*shell.application, "0:03"));  // 10 s on, held at the clip's last second
+    shell.press(Action::L1);
+    CHECK(shows(*shell.application, "0:00"));
+    shell.press(Action::Back);
+}
+
+// held, L2 / R2 go on one chapter at a time, about two a second (at the repeat's pace they would all go by at once)
+TEST_CASE("player: R2 held goes one chapter at a time, about two a second") {
+    Shell shell;
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer("VISIONOS", shell.youtube.playerReply({137, 140}));
+    shell.youtube.setChapters({{0, "Intro"}, {2000, "Middle"}, {3000, "End"}});  // milliseconds
+    shell.session.settings().sponsorBlock = false;  // the fake's segment 0-5 s would skip the 4 s clip to its end
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Settings));
+    app::openVideo(shell.session, "dQw4w9WgXcQ");
+    shell.frames(10);
+    REQUIRE(picture(shell));
+    shell.hold(Action::R2);
+    picture(shell);
+    CHECK(shows(*shell.application, "0:02"));
+    shell.repeat(Action::R2);  // 80 ms later: too soon for the next one
+    picture(shell);
+    CHECK(shows(*shell.application, "0:02"));
+    shell.frames(30);  // half a second held
+    shell.repeat(Action::R2);
+    picture(shell);
+    CHECK(shows(*shell.application, "0:03"));
+    shell.release(Action::R2);
     shell.press(Action::Back);
 }
 
@@ -1133,4 +1457,117 @@ TEST_CASE("player: signed in, Like keeps a count when YouTube gives none: Return
     const Labels labels = rowLabels(shell);
     REQUIRE(labels.size() >= 2);
     CHECK(labels[1] == "Like \xC2\xB7 19M");
+}
+
+namespace {
+
+void openDemo(Shell& shell) {
+    shell.youtube.servePlayableMedia();
+    shell.youtube.setPlayer("VISIONOS", shell.youtube.playerReply({137, 140}));
+    shell.application->replace(app::makeTab(shell.session, app::Tab::Settings));
+    app::openVideo(shell.session, "dQw4w9WgXcQ");
+    shell.frames(10);
+    REQUIRE(picture(shell));
+}
+
+}  // namespace
+
+TEST_CASE("player: Down selects the timeline, Down again the icons, Up climbs back one level at a time") {
+    Shell shell;
+    openDemo(shell);
+    shell.press(Action::Down);
+    REQUIRE(focusedTimeline(shell) != nullptr);
+    CHECK(focusedTimeline(shell)->selected());
+    CHECK(shows(*shell.application, "Demo"));  // the bar shows with it
+    shell.press(Action::Down);
+    REQUIRE(focusedIcon(shell) != nullptr);
+    CHECK_FALSE(timelineOf(shell)->selected());
+    shell.press(Action::Up);
+    CHECK(focusedTimeline(shell) != nullptr);
+    shell.press(Action::Up);
+    picture(shell);
+    CHECK(focusedTimeline(shell) == nullptr);
+    CHECK(focusedIcon(shell) == nullptr);
+    CHECK_FALSE(shows(*shell.application, "Demo"));
+    shell.press(Action::Up);  // on the video alone, Up selects the timeline too
+    CHECK(focusedTimeline(shell) != nullptr);
+}
+
+TEST_CASE("player: on the selected timeline, Left and Right seek and the bar stays past its delay") {
+    Shell shell;
+    openDemo(shell);
+    shell.press(Action::Down);
+    REQUIRE(focusedTimeline(shell) != nullptr);
+    shell.press(Action::Confirm);  // play / pause, as on the video
+    shell.press(Action::Right);
+    CHECK(focusedTimeline(shell) != nullptr);  // Right seeks, it does not move the focus
+    shell.frames(300);  // 5 s, more than the bar's 4 s
+    picture(shell);
+    CHECK(focusedTimeline(shell) != nullptr);
+    CHECK(shows(*shell.application, "Demo"));
+}
+
+// Down to see where the video is, then the d-pad or the left stick along the timeline: 1.6.0 put the focus on the
+// icons there, where Left and Right only went from one icon to the next (only L1 / R1 sought)
+TEST_CASE("player: with the bar brought up by Down, the d-pad and the left stick scrub along the timeline") {
+    Shell shell;
+    openDemo(shell);
+    shell.press(Action::Down);
+    CHECK(focusedTimeline(shell) != nullptr);
+    CHECK(focusedIcon(shell) == nullptr);
+    shell.press(Action::Right);
+    shell.press(Action::Right);
+    CHECK(shows(*shell.application, "0:03"));  // 2 s a press, held at the demo's last second
+    shell.press(Action::Left);
+    shell.press(Action::Left);
+    CHECK(shows(*shell.application, "0:00"));
+    CHECK_FALSE(shows(*shell.application, "0:03"));
+    // the left stick pushed to the right and let go: a Right
+    platform::EventTranslator translator;
+    for (const Sint16 x : {Sint16{32767}, Sint16{0}}) {
+        SDL_Event motion{};
+        motion.type = SDL_CONTROLLERAXISMOTION;
+        motion.caxis.axis = SDL_CONTROLLER_AXIS_LEFTX;
+        motion.caxis.value = x;
+        if (const auto event = translator.translate(motion)) {
+            shell.application->handle(*event);
+            shell.frames();
+        }
+    }
+    CHECK(shows(*shell.application, "0:02"));  // 2 s on from the start
+    CHECK(focusedIcon(shell) == nullptr);
+}
+
+TEST_CASE("player: Circle on the timeline or the icons hides everything and the video goes on; on the video it leaves") {
+    Shell shell;
+    openDemo(shell);
+    shell.press(Action::Down);
+    REQUIRE(focusedTimeline(shell) != nullptr);
+    shell.press(Action::Back);
+    picture(shell);
+    CHECK(focusedTimeline(shell) == nullptr);
+    CHECK_FALSE(shows(*shell.application, "Demo"));
+    CHECK(shell.application->videoSource() != nullptr);
+    shell.press(Action::Down);
+    shell.press(Action::Down);
+    REQUIRE(focusedIcon(shell) != nullptr);
+    shell.press(Action::Back);
+    picture(shell);
+    CHECK(focusedIcon(shell) == nullptr);
+    CHECK(shell.application->videoSource() != nullptr);
+    shell.press(Action::Back);  // on the video alone: it leaves
+    CHECK(shell.application->videoSource() == nullptr);
+}
+
+TEST_CASE("player: the part already loaded shows without pre-load") {
+    Shell shell;
+    REQUIRE(shell.session.settings().preloadMinutes == 0);
+    openDemo(shell);
+    shell.press(Action::Down);
+    for (int i = 0; i < 30; ++i) {
+        picture(shell);
+        shell.frames(1);
+    }
+    REQUIRE(timelineOf(shell) != nullptr);
+    CHECK(timelineOf(shell)->loadedUntil() > 0);
 }

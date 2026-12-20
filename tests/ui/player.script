@@ -1,5 +1,5 @@
-# The player on the test clip: the bar on the first picture, the icon row focused (Lecture: tests pause on the first
-# picture), then on its last icon (Paramètres, its name kept on screen), the Paramètres panel (◯ goes back to its
+# The player on the test clip: the bar on the first picture, the timeline selected (↓), the icon row focused (↓
+# again; Lecture: tests pause on the first picture), then on its last icon (Paramètres, its name kept on screen), the Paramètres panel (◯ goes back to its
 # icon), the comments panel and a comment's replies (◯ goes back to Commentaires, ◯ leaves the row, ◯ the player)
 wait 20
 press Down
@@ -8,7 +8,12 @@ wait 30
 screenshot player
 press Down
 wait 10
+screenshot player_timeline
+press Down
+wait 10
 screenshot player_row
+press Right
+press Right
 press Right
 press Right
 press Right
@@ -20,6 +25,8 @@ wait 10
 screenshot player_settings
 press Back
 wait 5
+press Left
+press Left
 press Left
 press Left
 press Left

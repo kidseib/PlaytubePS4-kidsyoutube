@@ -13,7 +13,7 @@ player doesn't have.</p>
   <a href="https://github.com/kidseib/PlaytubePS4-kidsyoutube/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/kidseib/PlaytubePS4-kidsyoutube?label=kids%20release&color=0070d1"></a>
   <img alt="PS4 with GoldHEN" src="https://img.shields.io/badge/PS4-GoldHEN-003791">
   <img alt="Title id PLTB00002" src="https://img.shields.io/badge/title%20id-PLTB00002-c4302b">
-  <img alt="14 languages" src="https://img.shields.io/badge/languages-14-c4302b">
+  <img alt="15 languages" src="https://img.shields.io/badge/languages-15-c4302b">
   <a href="LICENSE"><img alt="Licence GPL-3.0" src="https://img.shields.io/badge/licence-GPL--3.0-blue"></a>
 </p>
 
@@ -55,7 +55,7 @@ here can go both ways with upstream. What is new is on the kids side.
 - **Nothing of the account follows the children:** no history, no comments, no likes, no subscriptions. The kids
   app has its own `/data/PlaytubeKids` (settings, each PS4 account's progress, `playtube.log`).
 - **Not a second-class citizen:** the same player, the same 1080p and live streams, the same controller-first
-  interface, 14 languages, and updates offered in its own settings.
+  interface, 15 languages, and updates offered in its own settings.
 - **Its own build:** CI builds `PLTB00002` next to the ordinary package, refuses a package whose title id is not
   the job's, and attaches the kids package to the release.
 
@@ -68,30 +68,37 @@ stand-ins; the layout, the titles and the bar are the ones on the console.</sub>
 
 - **No ads, no sponsors:** [SponsorBlock](https://sponsor.ajay.app) skips sponsors, self-promotion, reminders,
   intros and outros.
-- **Made for the controller:** a home by topics with a row of Shorts, a smooth interface at 30 frames a second,
+- **Made for the controller:** a home by topics with a row of Shorts, a smooth interface at 60 frames a second,
   its buttons always shown on screen.
 - **Your TV's remote:** with HDMI-CEC, Playtube answers the TV's remote, no controller needed (turn on "Enable
   HDMI Device Link" in the PS4's settings).
-- **Playback up to 1080p and live streams,** with chapters (L1 / R1 jump between them), a picture of where you
+- **Playback up to 1080p and live streams,** with chapters (L2 / R2 jump between them), a picture of where you
   land while seeking, the time the video ends, the volume, the picture's size and subtitles of the size you like.
 - **Shorts** played upright, ↑ / ↓ to the next one.
 - **Picks up where you left off:** a red bar under the videos you started, a queue (△ on any video) played before
   the next suggestion.
+- **Downloads:** keep a video on the console and watch it later, even without a connection, sorted into groups and
+  searchable (the Downloads tab).
+- **Pre-load** (off by default): the video is read ahead onto the console's disk, for a connection that cannot
+  keep up.
 - **Your account, if you want it:** sign in with a code on your phone for your recommendations, subscriptions,
   history, watch later and playlists; like, subscribe, save; what you watch goes into your YouTube history (a
   setting turns it off).
 - **Or no account at all:** follow channels and keep a history on the console only, tied to no Google account
   (from upstream 1.3.0). None of that exists in the kids app.
-- **Or no account at all:** follow channels and keep a history on the console only, tied to no Google account.
+- **Channels:** your subscribed channels in a tab of their own, with their subscribers, and a dot on what is new.
 - **Live chat** beside a live stream, and **comments** beside a video, with dislike counts from
   [Return YouTube Dislike](https://returnyoutubedislike.com).
 - **Shorts only when you want them:** a setting hides them everywhere but in search.
 - **[DeArrow](https://dearrow.ajay.app):** an option (off by default) that replaces the (often clickbait) thumbnails
   and titles with the ones its community chose.
-- **For the whole household:** one profile per PS4 account, 14 languages, an accent colour of your choice, a
-  clock as the screensaver, and updates offered at the top of the settings and downloaded in one press.
+- **For the whole household:** one profile per PS4 account, 15 languages, an accent colour of your choice, a
+  clock as the screensaver, and updates offered at the top of the settings and downloaded in one press, with what is
+  new in them.
 
 ![Home](images/screens/home.jpg)
+
+![Downloads](images/screens/downloads.jpg)
 
 ![Settings](images/screens/settings.jpg)
 

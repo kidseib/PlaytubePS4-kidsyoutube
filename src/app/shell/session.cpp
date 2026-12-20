@@ -1,5 +1,7 @@
 #include "app/shell/session.hpp"
 
+#include "app/shell/local_feed.hpp"
+
 #include <algorithm>
 #include <ctime>
 #include <utility>
@@ -24,7 +26,7 @@ YoutubeLocale youtubeLocale(const std::string& uiLanguage) {
     static const std::pair<const char*, YoutubeLocale> table[] = {
         {"fr", {"fr", "FR"}}, {"de", {"de", "DE"}}, {"es", {"es", "ES"}}, {"pt", {"pt", "BR"}},
         {"cs", {"cs", "CZ"}}, {"tr", {"tr", "TR"}}, {"ru", {"ru", "RU"}}, {"uk", {"uk", "UA"}},
-        {"vi", {"vi", "VN"}}, {"ja", {"ja", "JP"}}, {"ko", {"ko", "KR"}}, {"zh-Hans", {"zh-CN", "SG"}},
+        {"vi", {"vi", "VN"}}, {"ar", {"ar", "SA"}}, {"ja", {"ja", "JP"}}, {"ko", {"ko", "KR"}}, {"zh-Hans", {"zh-CN", "SG"}},
         {"zh-Hant", {"zh-TW", "TW"}},
     };
     for (const auto& entry : table) {
@@ -123,7 +125,10 @@ int AppSession::utcOffsetMinutes(std::int64_t utc) const {
     return fixedClock ? fixedUtcOffset : platform::utcOffsetMinutes(utc);
 }
 
-bool AppSession::saveSettings() { return !settingsPath_.empty() && app::saveSettings(settingsPath_, settings_); }
+bool AppSession::saveSettings() {
+    copyDownloadSettings();
+    return !settingsPath_.empty() && app::saveSettings(settingsPath_, settings_);
+}
 
 void AppSession::submit(std::function<void()> job) {
     ui::Application* app = ui::Application::current();
@@ -135,6 +140,18 @@ void AppSession::submit(std::function<void()> job) {
 }
 
 core::Result<std::string> AppSession::fetchImage(const std::string& url, const core::CancelToken& token) const {
+    // a download's thumbnail, kept with it: read from the downloads' folder only
+    constexpr char kLocal[] = "file://";
+    if (url.rfind(kLocal, 0) == 0) {
+        const std::string path = url.substr(sizeof(kLocal) - 1);
+        const std::string folder = downloads_->available() ? downloads_->folder() + "/" : std::string();
+        std::string bytes;
+        if (folder.empty() || path.rfind(folder, 0) != 0 || path.find("..") != std::string::npos ||
+            core::readSmallFile(path, kMaxImageBytes, bytes) != core::ReadStatus::Ok) {
+            return core::makeError(core::ErrorKind::NotFound, "no such picture");
+        }
+        return bytes;
+    }
     if (url.rfind("https://", 0) != 0) {
         return core::makeError(core::ErrorKind::BadResponse, "pictures are fetched over https only");
     }
@@ -151,7 +168,47 @@ core::Result<std::string> AppSession::fetchImage(const std::string& url, const c
     return std::move(response.value().body);
 }
 
-AppSession::~AppSession() { stopTransfers(); }
+AppSession::~AppSession() {
+    downloads_->stop();
+    stopTransfers();
+}
+
+void AppSession::copyDownloadSettings() {
+    std::lock_guard<std::mutex> lock(downloadSettingsMutex_);
+    downloadHeight_ = settings_.maxHeight;
+    downloadInvidious_ = settings_.invidious;
+}
+
+void AppSession::setDownloadsFolder(const std::string& folder, std::function<void(const Download&)> finished) {
+    downloads_->stop();
+    copyDownloadSettings();
+    downloads_ = std::make_unique<Downloads>(folder);
+    downloads_->onFinished = std::move(finished);
+    // the space free on the disk that holds the folder (the folder itself once made, its parent before)
+    const std::string parent = folder.substr(0, folder.rfind('/'));
+    downloads_->freeSpace = [folder, parent] {
+        const long long free = core::freeBytes(folder);
+        return free > 0 ? free : core::freeBytes(parent);
+    };
+    PF_LOG_INFO("downloads: %lld MB free", downloads_->freeSpace() / (1024 * 1024));
+    downloads_->fetchImage = [this](const std::string& url, const core::CancelToken& cancel) {
+        return fetchImage(url, cancel);
+    };
+    downloads_->start(
+        [this](const std::string& videoId, const core::CancelToken& cancel) {
+            // the settings and YouTube read on the downloads' thread: the quality and the Invidious address are
+            // copied when a download starts (a change applies to the next one)
+            int height = 1080;
+            std::string invidious;
+            {
+                std::lock_guard<std::mutex> lock(downloadSettingsMutex_);
+                height = downloadHeight_;
+                invidious = downloadInvidious_;
+            }
+            return youtube().streams(videoId, height, invidious, cancel);
+        },
+        http_, synchronous);
+}
 
 core::WorkerPool& AppSession::transfers() {
     if (!transfers_) {
@@ -344,6 +401,67 @@ void AppSession::setChannelFeed(const std::string& channelId, std::vector<youtub
         channelFeeds_.clear();  // (channels followed and dropped over a long session)
     }
     channelFeeds_[channelId] = {std::move(videos), now};
+}
+
+NewsTracker& AppSession::news() {
+    const bool signedIn = account_.signedIn();
+    if (newsSignedIn_ && *newsSignedIn_ != signedIn) {
+        news_.forgetFeed();
+    }
+    newsSignedIn_ = signedIn;
+    return news_;
+}
+
+void AppSession::stopLocalNews() { localNewsToken_.cancel(); }
+
+void AppSession::noteSubscriptionsFeed(const youtube::VideoPage& page, bool signedIn) {
+    if (settings_.kidsMode) {
+        return;  // the kids mode keeps no news of subscriptions or channels on the console
+    }
+    if (signedIn != account_.signedIn()) {
+        return;  // read for an account that left meanwhile
+    }
+    std::optional<std::vector<std::string>> marks;
+    if (signedIn) {
+        marks = page.newChannels;
+    }
+    // Shorts hidden: no card of theirs shows, so none of them is new
+    std::vector<youtube::Video> shown;
+    for (const youtube::Video& video : page.items) {
+        if (!video.isShort || settings_.shorts) {
+            shown.push_back(video);
+        }
+    }
+    const unsigned before = news().generation();
+    news().noteFeed(shown, std::move(marks));
+    if (news().generation() != before) {
+        if (ui::Application* app = ui::Application::current()) {
+            app->root().markDirty();  // the tabs' dots, wherever they are
+            app->requestRedraw();
+        }
+    }
+}
+
+void AppSession::refreshLocalNews() {
+    if (settings_.kidsMode || account_.signedIn() || library_.channels().empty()) {
+        return;
+    }
+    const First first = localSubscriptionsFeed(*this);
+    localNewsToken_.cancel();  // one reading at a time
+    localNewsToken_ = core::CancelToken{};
+    const core::CancelToken cancel = localNewsToken_;
+    const auto done = [this](core::Result<youtube::VideoPage> page) {
+        if (page.ok()) {
+            noteSubscriptionsFeed(page.value(), false);
+        }
+    };
+    ui::Application* app = ui::Application::current();
+    if (synchronous || app == nullptr) {
+        done(first(cancel));
+        return;
+    }
+    core::runAsync<core::Result<youtube::VideoPage>>(app->pool(), app->mainQueue(),
+                                                    [first, cancel] { return first(cancel); }, done, cancel);
 }
 
 }  // namespace playtube::app

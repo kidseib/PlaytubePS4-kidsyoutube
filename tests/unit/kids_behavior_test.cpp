@@ -11,6 +11,7 @@
 #include "net/http.hpp"
 #include "core/file_io.hpp"
 #include "support/files.hpp"
+#include "support/shell_harness.hpp"
 
 using namespace playtube;
 using namespace playtube::app;
@@ -194,6 +195,7 @@ TEST_CASE("the player's gates: an ordinary video shows the account's row") {
     CHECK(gates.comments);
     CHECK(gates.chat);
     CHECK(gates.channel);
+    CHECK(gates.download);
     CHECK(gates.history);
     CHECK(watchHistoryAllowed(settings, true));
     CHECK_FALSE(kidsPlayer(settings));
@@ -211,6 +213,7 @@ TEST_CASE("the player's gates: an ordinary video shows the account's row") {
     CHECK(anonymous.queue);
     CHECK(anonymous.chat);
     CHECK(anonymous.channel);
+    CHECK(anonymous.download);
 
     // a live without chat or channel, an empty queue
     PlayerGatesInput quiet;
@@ -249,6 +252,7 @@ TEST_CASE("the player's gates: a video in the kids mode shows nothing of the acc
     CHECK_FALSE(gates.comments);
     CHECK_FALSE(gates.chat);
     CHECK_FALSE(gates.channel);
+    CHECK_FALSE(gates.download);
     CHECK_FALSE(gates.history);
     CHECK_FALSE(watchHistoryAllowed(settings, true));
     CHECK(kidsPlayer(settings));  // the kids clients, its page, its related videos
@@ -295,4 +299,18 @@ TEST_CASE("the kids first-launch setup never offers a Google account nor the hom
     CHECK(setupPreviousStep(true, 3) == 0);
     CHECK(setupNextStep(false, 0) == 1);  // the ordinary app keeps its account page
     CHECK(setupPreviousStep(false, 1) == 0);
+}
+
+TEST_CASE("the kids mode never opens an ordinary tab, even when it is asked for") {
+    test::Shell shell;
+    shell.session.settings().kidsMode = true;
+    for (const app::Tab tab : {app::Tab::Home, app::Tab::Search, app::Tab::Subscriptions, app::Tab::Channels,
+                               app::Tab::Library, app::Tab::Downloads, app::Tab::Settings}) {
+        CAPTURE(static_cast<int>(tab));
+        shell.application->replace(app::makeTab(shell.session, tab));
+        shell.frames(3);
+        CHECK(test::shows(*shell.application, ui::tr("kids.title")));
+        CHECK_FALSE(test::shows(*shell.application, "Downloads"));
+        CHECK_FALSE(test::shows(*shell.application, "Sign in"));
+    }
 }

@@ -14,15 +14,22 @@
 namespace playtube::app {
 
 // The screen of a tab of the navigation bar (it replaces the whole stack).
-std::unique_ptr<ui::Screen> makeTab(AppSession& session, Tab tab);// Accueil: the signed-in feeds, then a row per home topic.
+std::unique_ptr<ui::Screen> makeTab(AppSession& session, Tab tab);
+// Accueil: the signed-in feeds, then a row per home topic.
 std::unique_ptr<ui::Screen> makeHome(AppSession& session);
 // Recherche: the field, recent searches, results with more pages; a pasted link plays the video.
 std::unique_ptr<ui::Screen> makeSearch(AppSession& session);
 
 // Abonnements: the subscriptions feed (signed in).
 std::unique_ptr<ui::Screen> makeSubscriptions(AppSession& session);
+std::unique_ptr<ui::Screen> makeChannels(AppSession& session);
 // Bibliothèque: history and "watch later" (signed in).
 std::unique_ptr<ui::Screen> makeLibrary(AppSession& session);
+// Téléchargements: the videos kept on the console, with how far each got.
+std::unique_ptr<ui::Screen> makeDownloads(AppSession& session);
+// The message shown when a download ends: done, short of room, or failed (the title without its emoji, which the
+// fonts do not draw).
+std::string downloadEndedText(const Download& d);
 // "Connectez-vous pour …" and a "Se connecter" button that comes back to `tab` once signed in (the focus stays on
 // the tab).
 void addSignInInvitation(ShellScreen& screen, ui::Box& column, const std::string& text, Tab tab);
@@ -70,18 +77,27 @@ void openChannelPlaylists(AppSession& session, const std::string& channelId, con
 // every step can be skipped. Finished or skipped: settings.setupDone is saved and the home replaces it.
 std::unique_ptr<ui::Screen> makeSetup(AppSession& session);
 
-// Accent colour, language, about.
+// The Settings tab: the six categories' cards (makeSettingsPage(session, SettingsPage::Cards)).
 std::unique_ptr<ui::Screen> makeSettings(AppSession& session);
 
 // The kids mode (YouTube Kids): its home, its search, and the grown-ups' screen (content setting, parent code,
 // leaving the mode). Each replaces the whole stack, as a tab does.
 enum class KidsTab { Home, Search, Parents };
 std::unique_ptr<ui::Screen> makeKids(AppSession& session, KidsTab tab);
-void openKids(AppSession& session, KidsTab tab);// The SponsorBlock categories to skip (pushed from the settings).
+void openKids(AppSession& session, KidsTab tab);
+// The settings' pages: the tab with the six categories' cards, or one category's rows (pushed over the tab).
+enum class SettingsPage { Cards, Display, Playback, HomeVideos, SponsorBlock, Account, About };
+std::unique_ptr<ui::Screen> makeSettingsPage(AppSession& session, SettingsPage page);
+// A category card's name: its style, and the width it has on its card (two lines at most).
+ui::FontStyle categoryNameStyle();
+constexpr float kCategoryNameWidth = 512;
+// The SponsorBlock categories to skip (pushed from the settings).
 std::unique_ptr<ui::Screen> makeSponsorCategories(AppSession& session);
 // The home topics: add, remove, reorder (pushed from the settings).
 std::unique_ptr<ui::Screen> makeTopics(AppSession& session);
 // The third-party licences (session.licensesDir), scrolling.
 std::unique_ptr<ui::Screen> makeLicenses(AppSession& session);
+// Nouveautés: what each version brought, from the changelog shipped with Playtube.
+std::unique_ptr<ui::Screen> makeWhatsNew(AppSession& session);
 
 }  // namespace playtube::app

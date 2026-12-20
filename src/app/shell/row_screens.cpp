@@ -170,18 +170,26 @@ private:
         AppSession* session = &session_;
         if (session_.account().signedIn()) {
             addRow(ui::tr("home.for_you"), signedInFeed(session_, "FEwhat_to_watch"), signedInFeedMore(session_));
-            addRow(ui::tr("shell.tab.subscriptions"), signedInFeed(session_, "FEsubscriptions"),
+            addRow(ui::tr("shell.tab.subscriptions"), subscriptionsFeed(session_),
                    signedInFeedMore(session_));
         }
         const std::vector<std::string> topics = homeTopics(session_);
         for (std::size_t i = 0; i < topics.size(); ++i) {
             const std::string topic = topics[i];
-            First first = [session, topic](const core::CancelToken& cancel) {
-                return session->youtube().search(topic, cancel);
+            // videos only: a search for a topic also answers channels and playlists
+            const auto videos = [](core::Result<youtube::VideoPage> page) {
+                if (page.ok()) {
+                    keepVideos(page.value().items);
+                }
+                return page;
             };
-            addRow(topic, std::move(first), [session](const std::string& token, const core::CancelToken& cancel) {
-                return session->youtube().searchMore(token, cancel);
-            });
+            First first = [session, topic, videos](const core::CancelToken& cancel) {
+                return videos(session->youtube().search(topic, cancel));
+            };
+            addRow(topic, std::move(first),
+                   [session, videos](const std::string& token, const core::CancelToken& cancel) {
+                       return videos(session->youtube().searchMore(token, cancel));
+                   });
             if (i == 0 && session_.settings().shorts) {  // Shorts of the first topic, after its row
                 youtube::SearchFilters shorts;
                 shorts.type = youtube::SearchFilters::Type::Short;
