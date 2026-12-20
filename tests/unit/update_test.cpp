@@ -17,6 +17,7 @@ TEST_CASE("the latest release: its version, its package, its size and digest") {
           "https://github.com/LowganDev/PlaytubePS4/releases/download/1.0.1/IV0001-PLTB00000_00-PLTB000000100000.pkg");
     CHECK(release.value().size == 50921472);
     CHECK(release.value().sha256 == "0f4d7d60ed66f9927f9c5b3a5da498a942c2edb0e5c56c1d4fa5a53307560f26");
+    CHECK(release.value().notes == std::vector<std::string>{"A fix."});  // its text, what is new in it
     CHECK_FALSE(app::parseLatestRelease("{}").ok());
     CHECK_FALSE(app::parseLatestRelease(R"({"tag_name":"2.0.0","assets":[{"name":"x.tar","size":1}]})").ok());
     CHECK_FALSE(app::parseLatestRelease(  // a package without a published digest is not taken
@@ -31,6 +32,9 @@ TEST_CASE("the latest release: its version, its package, its size and digest") {
 TEST_CASE("versions compare part by part; a v prefix is accepted") {
     CHECK(app::newerVersion("2.0.0", "1.0.1"));
     CHECK(app::newerVersion("1.0.10", "1.0.9"));
+    CHECK(app::newerVersion("1.4.23", "1.4.9"));  // numbers, not text: 23 is after 9
+    CHECK_FALSE(app::newerVersion("1.4.9", "1.4.23"));
+    CHECK(app::newerVersion("1.10.0", "1.9.12"));
     CHECK(app::newerVersion("v1.1", "1.0.1"));
     CHECK_FALSE(app::newerVersion("1.0.1", "1.0.1"));
     CHECK_FALSE(app::newerVersion("1.0.0", "1.0.1"));

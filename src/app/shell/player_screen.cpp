@@ -1,3 +1,4 @@
+#include <cstring>
 #include <nanovg.h>
 
 #include <algorithm>
@@ -23,13 +24,19 @@
 #include "youtube/storyboard.hpp"
 #include "app/shell/chat_panel.hpp"
 #include "app/shell/comments_panel.hpp"
+#include "app/shell/description_panel.hpp"
 #include "app/shell/screen.hpp"
 #include "app/shell/screens.hpp"
+#include "app/shell/segment_bar.hpp"
+#include "net/http.hpp"
+#include "core/file_io.hpp"
+#include "core/data_dir.hpp"
 #include "core/log.hpp"
 #include "core/utf.hpp"
 #include "platform/platform.hpp"
 #include "player/engine.hpp"
 #include "player/seek.hpp"
+#include "ui/list.hpp"
 #include "ui/context.hpp"
 #include "ui/draw.hpp"
 #include "ui/i18n.hpp"
@@ -47,7 +54,7 @@ namespace playtube::app {
 namespace {
 
 constexpr std::int64_t kBarMs = 4000;        // the bar hides after 4 s without input
-constexpr std::int64_t kHoldGapMs = 300;     // presses closer than this are one held button
+constexpr std::int64_t kChapterGapMs = 450;  // L2 / R2 held: a chapter at most this often
 constexpr double kNextAheadSeconds = 10;     // "À suivre" shows 10 s before the end
 constexpr double kMinDurationForNext = 30;   // not for very short videos
 constexpr int kPageTries = 3;                // the video page: asked this many times in all when it fails
@@ -65,9 +72,6 @@ constexpr float kAvatar = 42;        // the channel's initial in a circle
 constexpr float kTimesSize = 26;     // the times line
 constexpr float kRowTop = 51;        // above the icons: room for the focused one's name
 constexpr float kIconGap = 21;
-constexpr float kTrack = 6;          // the progress track's thickness
-constexpr float kHead = 21;          // the round head at the position
-constexpr float kProgressHeight = 24;
 // The gradient, 560 px in all: transparent to 65 % before the title (white text must read over a white picture),
 // to 85 % under the channel line, then to 94 % at the bottom
 constexpr int kShadeTop = 140;
@@ -76,81 +80,9 @@ constexpr int kShadeBottom = 300;
 constexpr std::uint8_t kShadeAtTitle = 0xA6;
 constexpr std::uint8_t kShadeAtChannel = 0xD9;
 constexpr std::uint8_t kShadeAtBottom = 0xF0;
-const ui::Color kPlayedColor{0xFF, 0x00, 0x33, 0xFF};   // YouTube red: the part played and the head
-const ui::Color kSegmentColor{0xF5, 0xC5, 0x18, 0xFF};  // SponsorBlock
-const ui::Color kShadeColor{0x07, 0x07, 0x08, 0xFF};    // the gradient and the chapters' gaps
+constexpr std::uint8_t kShadeWhole = 0xD0;     // over the whole picture while the suggestions show
+const ui::Color kShadeColor{0x07, 0x07, 0x08, 0xFF};    // the gradient
 const ui::Color kAvatarColor{0x5B, 0x61, 0x70, 0xFF};
-
-// The progress bar: a thin track, the part played and its round head in red, the SponsorBlock segments in yellow,
-// a gap where each chapter begins.
-class SegmentBar : public ui::View {
-public:
-    SegmentBar() { height = ui::SizeSpec::fixed(kProgressHeight); }
-    void set(double position, double duration, const std::vector<youtube::Segment>& segments) {
-        // The position moves at every frame, the bar's head a pixel every second or so: drawn again only when the
-        // head moves (a redraw is the whole bar with its shade, 21 ms on the console while a video decodes).
-        const int pixel = progressPixel(position, duration, frame.width);
-        const bool same = duration == duration_ && segments.size() == segments_.size();
-        position_ = position;
-        if (same && pixel == pixel_ && pixel >= 0) {
-            return;
-        }
-        pixel_ = pixel;
-        duration_ = duration;
-        segments_ = segments;
-        markDirty();
-    }
-    // where chapters begin: a gap in the bar at each (none at 0)
-    void setChapters(std::vector<double> starts) {
-        chapters_ = std::move(starts);
-        markDirty();
-    }
-    void draw(NVGcontext* vg) const override {
-        const float top = (frame.height - kTrack) / 2;
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, 0, top, frame.width, kTrack, kTrack / 2);
-        nvgFillColor(vg, nvgRGBA(0xFF, 0xFF, 0xFF, 0x47));  // 28 %
-        nvgFill(vg);
-        if (duration_ <= 0) {
-            return;
-        }
-        const auto at = [this](double seconds) {
-            return static_cast<float>(std::min(1.0, std::max(0.0, seconds / duration_))) * frame.width;
-        };
-        for (const youtube::Segment& segment : segments_) {
-            nvgBeginPath(vg);
-            nvgRect(vg, at(segment.start), top, std::max(2.0f, at(segment.end) - at(segment.start)), kTrack);
-            nvgFillColor(vg, ui::nvgColor(kSegmentColor));
-            nvgFill(vg);
-        }
-        const float played = at(position_);
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, 0, top, played, kTrack, kTrack / 2);
-        nvgFillColor(vg, ui::nvgColor(kPlayedColor));
-        nvgFill(vg);
-        // chapters: a dark gap where each one begins (the bar reads as parts, as on YouTube)
-        for (double start : chapters_) {
-            if (start <= 0 || start >= duration_) {
-                continue;
-            }
-            nvgBeginPath(vg);
-            nvgRect(vg, at(start) - 2, top, 4, kTrack);
-            nvgFillColor(vg, ui::nvgColor(kShadeColor));
-            nvgFill(vg);
-        }
-        nvgBeginPath(vg);
-        nvgCircle(vg, played, frame.height / 2, kHead / 2);
-        nvgFillColor(vg, ui::nvgColor(kPlayedColor));
-        nvgFill(vg);
-    }
-
-private:
-    double position_ = -1;
-    double duration_ = 0;
-    int pixel_ = -1;  // where the head was drawn
-    std::vector<youtube::Segment> segments_;
-    std::vector<double> chapters_;
-};
 
 // The dark gradient the bar stands on, at the bottom of the screen (no panel behind the bar): three fades baked once
 // (ui::drawVerticalFade), drawn as pictures.
@@ -160,9 +92,18 @@ public:
         width = ui::SizeSpec::fill();
         height = ui::SizeSpec::fill();
     }
+    bool whole = false;  // the suggestions show: the whole picture is dimmed, the cards read on it
+
     void draw(NVGcontext* vg) const override {
         const int across = static_cast<int>(frame.width);
         const float bottom = frame.height;
+        if (whole) {
+            nvgBeginPath(vg);
+            nvgRect(vg, 0, 0, frame.width, frame.height);
+            nvgFillColor(vg, ui::nvgColor(ui::withAlpha(kShadeColor, kShadeWhole)));
+            nvgFill(vg);
+            return;
+        }
         ui::drawVerticalFade(vg, 0, bottom - kShadeBottom - kShadeMiddle - kShadeTop, across, kShadeTop, kShadeTop,
                              kShadeColor, 0, kShadeAtTitle);
         ui::drawVerticalFade(vg, 0, bottom - kShadeBottom - kShadeMiddle, across, kShadeMiddle, kShadeMiddle,
@@ -236,6 +177,47 @@ player::EngineOptions engineOptions(const AppSession& session, const std::string
     return options;
 }
 
+// How far ahead the whole video may be read to the disk: what 9 GiB hold at its bitrate (the address tells the
+// file's size and length: clen, dur), four hours when it does not say.
+// How many seconds of a video `budget` bytes hold at its bitrate (the address tells the file's size and length:
+// clen, dur); `fallback` when it does not say.
+double secondsIn(const std::string& url, double budget, double fallback) {
+    const auto value = [&url](const char* key) {
+        const std::size_t at = url.find(key);
+        return at == std::string::npos ? 0.0 : std::atof(url.c_str() + at + std::strlen(key));
+    };
+    const double bytes = value("&clen=");
+    const double seconds = value("&dur=");
+    if (bytes <= 0 || seconds <= 0) {
+        return fallback;
+    }
+    return budget / (bytes / seconds);
+}
+
+// A YouTube file read a bounded range at a time (player::EngineOptions::readRange), as the client that got its
+// address: the range asked for must be the one answered.
+player::RangeReader rangeReader(const net::HttpClient& http, const std::string& userAgent) {
+    return [&http, userAgent](const std::string& url, std::int64_t first, std::int64_t last, std::string& out,
+                              const core::CancelToken& cancel) {
+        net::HttpRequest request;
+        request.url = url;
+        request.headers = {{"User-Agent", userAgent},
+                           {"Range", "bytes=" + std::to_string(first) + "-" + std::to_string(last)}};
+        request.maxBodyBytes = static_cast<std::size_t>(last - first + 1);
+        auto reply = http.send(request, {}, cancel);
+        if (!reply.ok() || reply.value().status != 206 ||
+            reply.value().body.size() != static_cast<std::size_t>(last - first + 1)) {
+            if (!cancel.cancelled()) {
+                PF_LOG_WARN("player: a range was refused: %s", reply.ok() ? std::to_string(reply.value().status).c_str()
+                                                                         : reply.error().message.c_str());
+            }
+            return false;
+        }
+        out = std::move(reply.value().body);
+        return true;
+    };
+}
+
 // when a video ends if it plays on from `position` at `speed` (the clock's seconds)
 std::int64_t endsAtSeconds(const AppSession& session, double duration, double position, double speed) {
     const double left = (duration - position) / (speed > 0 ? speed : 1.0);
@@ -264,6 +246,9 @@ public:
           shorts_(shorts),
           index_(index) {
         rememberPlayed(session.played(), videoId_);  // what plays next by itself is not a video already played
+        // the speed and the subtitles last chosen stay from one video to the next, and across restarts
+        speed_ = session.settings().speedPercent / 100.0;
+        captionLanguage_ = session.settings().captionLanguage;
         // from a playlist: its next video comes after this one (else the related videos); Shorts loop instead
         for (std::size_t i = index + 1; !shorts_ && queue_ && i < queue_->size(); ++i) {
             const youtube::Video& video = (*queue_)[i];
@@ -381,17 +366,17 @@ private:
 
         // the kids mode's related videos: ↓ again from the bar's row opens them over the picture (← / → browse
         // them, ✕ plays the focused one)
-        related_ = bottom->add<ui::Box>(ui::Axis::Column);
-        related_->width = ui::SizeSpec::fill();
-        related_->gap = 56;  // the focused card's glow stays off the heading
-        related_->visible = false;
+        relatedOverlay_ = bottom->add<ui::Box>(ui::Axis::Column);
+        relatedOverlay_->width = ui::SizeSpec::fill();
+        relatedOverlay_->gap = 56;  // the focused card's glow stays off the heading
+        relatedOverlay_->visible = false;
         // its own surface, as "À suivre": the titles stay readable over a bright video
-        related_->background = ui::withAlpha(ui::theme().surfaceRaised, 0xF0);
-        related_->cornerRadius = ui::theme().radius;
-        related_->padding = ui::Insets::all(ui::theme().spacingM);
-        auto* relatedHeading = related_->add<ui::Label>(ui::tr("kids.related"), bodyStrong());
+        relatedOverlay_->background = ui::withAlpha(ui::theme().surfaceRaised, 0xF0);
+        relatedOverlay_->cornerRadius = ui::theme().radius;
+        relatedOverlay_->padding = ui::Insets::all(ui::theme().spacingM);
+        auto* relatedHeading = relatedOverlay_->add<ui::Label>(ui::tr("kids.related"), bodyStrong());
         relatedHeading->color = ui::theme().textSecondary;
-        relatedRow_ = related_->add<ui::HList>(videoCardSize(), ui::theme().cardGap);
+        relatedRow_ = relatedOverlay_->add<ui::HList>(videoCardSize(), ui::theme().cardGap);
         relatedRow_->width = ui::SizeSpec::fill();
         // room around the cards for the grown focused card and its glow, taken from the margins
         relatedRow_->padding = ui::Insets::all(56);
@@ -405,6 +390,7 @@ private:
         heading->width = ui::SizeSpec::fill();
         heading->gap = kHeadingGap;
         title_ = heading->add<ui::Label>("", ui::FontStyle{kTitleSize, ui::FontWeight::SemiBold});
+        title_->rightToLeft = ui::Label::RightToLeft::Block;  // over the bar, which starts at the left
         title_->width = ui::SizeSpec::fill();
         auto* channelLine = heading->add<ui::Box>(ui::Axis::Row);
         channelLine->width = ui::SizeSpec::fill();
@@ -413,6 +399,7 @@ private:
         avatar_ = channelLine->add<ChannelInitial>();
         avatar_->visible = false;
         channel_ = channelLine->add<ui::Label>("", ui::FontStyle{kChannelSize, ui::FontWeight::Regular});
+        channel_->rightToLeft = ui::Label::RightToLeft::Block;  // beside the channel's picture
         channel_->width = ui::SizeSpec::fill();
         channel_->color = ui::theme().textSecondary;
         progress_ = bar_->add<SegmentBar>();
@@ -440,6 +427,16 @@ private:
         row_->padding = {kRowTop, 0, 0, 0};
         row_->crossAlign = ui::CrossAlign::End;
         buildRow();
+        // the suggestions, under the row: hidden until ↓ from the row
+        suggestSection_ = bottom->add<ui::Box>(ui::Axis::Column);
+        suggestSection_->width = ui::SizeSpec::fill();
+        suggestSection_->gap = 18;
+        suggestSection_->visible = false;
+        suggestSection_->add<ui::Label>(ui::tr("player.suggestions"), headingText());
+        suggest_ = suggestSection_->add<ui::HList>(videoCardSize(true), ui::theme().cardGap);  // compact: over the video
+        // room around the cards for the grown focused card and its glow, taken from the margins
+        suggest_->padding = ui::Insets::all(56);
+        suggest_->margin = ui::Insets::all(-56);
         preview_ = add<TrickplayPreview>();  // over the bar
         preview_->setAnchor(progress_, bar_);
     }
@@ -453,10 +450,16 @@ private:
         if (bar_->visible != shown) {
             bar_->visible = shown;
             shade_->visible = shown;
-            if (!shown && related_ != nullptr && related_->visible) {
-                related_->visible = false;  // the rail goes with the bar it was opened from
+            if (!shown && relatedOverlay_ != nullptr && relatedOverlay_->visible) {
+                relatedOverlay_->visible = false;  // the rail goes with the bar it was opened from
             }
             markDirty();
+        }
+        if (!shown) {  // the suggestions go with the bar, the timeline's focus with it
+            closeSuggestions(false);
+            if (ui::Application* app = ui::Application::current(); app != nullptr && timelineFocused()) {
+                app->focus().focus(this);
+            }
         }
     }
 
@@ -467,6 +470,9 @@ private:
         rest_->visible = shown;
         endsAt_->visible = shown;
         live_->visible = !shown;
+        if (!shown && timelineFocused()) {
+            focusRow();  // selected before the streams told a live: the icons, as Down on a live
+        }
         markDirty();
     }
 
@@ -479,6 +485,11 @@ private:
         std::string rest = "/ " + clockText(state.duration);
         if (const int chapter = chapterAt(position); chapter >= 0) {  // the part it is in
             rest += " \xC2\xB7 " + core::withoutEmoji(chapters_[static_cast<std::size_t>(chapter)].title);
+        }
+        if (preloadWhole_ && state.duration > 0) {  // how much of the video is on the console
+            const int percent = static_cast<int>(std::min(100.0, std::max(0.0, state.loadedUntil / state.duration * 100)));
+            rest += " \xC2\xB7 " + (state.loadedToEnd ? ui::tr("player.loaded")
+                                                     : ui::tr("player.loading", {std::to_string(percent)}));
         }
         if (at != position_->text()) {
             position_->setText(at);
@@ -496,7 +507,8 @@ private:
                                             : ui::tr("player.ends_at", {clock24(end, session_.utcOffsetMinutes(end))}));
         }
         preview_->update(seek_.pending(), position, state.duration, lastDirection_, clockText(position));
-        progress_->set(position, state.duration, segments_);
+        progress_->set(position, state.duration, segments_,
+                       state.loadedToEnd ? state.duration : state.loadedUntil);  // what is read ahead, always
     }
 
     // ---- the icon row, always part of the bar. Left: Pause/Lecture, Depuis le début, J'aime, Je n'aime pas, Chat en
@@ -526,7 +538,10 @@ private:
         dislikeIcon_ = icon(left, ui::Icon::Dislike, ui::tr("player.dislike"), [this] { rate(false); });
         chatIcon_ = icon(left, ui::Icon::LiveChat, ui::tr("player.live_chat"), [this] { openLiveChat(); });
         commentsIcon_ = icon(left, ui::Icon::Comments, ui::tr("player.comments"), [this] { openComments(); });
+        descriptionIcon_ =
+            icon(left, ui::Icon::Description, ui::tr("player.description"), [this] { openDescription(); });
         saveIcon_ = icon(left, ui::Icon::Save, ui::tr("player.save"), [this] { save(); });
+        downloadIcon_ = icon(left, ui::Icon::Download, ui::tr("player.download"), [this] { download(); });
         subscribeIcon_ = icon(left, ui::Icon::Bell, ui::tr("channel.subscribe"), [this] { toggleSubscription(); });
         queueIcon_ = icon(left, ui::Icon::Queue, "", [this] { showQueue(); });
         channelIcon_ = icon(left, ui::Icon::Channel, ui::tr("video.channel"), [this] { openChannelHere(); });
@@ -551,6 +566,10 @@ private:
         chatIcon_->visible = gates.chat;
         commentsIcon_->visible = gates.comments;
         saveIcon_->visible = gates.save;
+        // a video of its own (not a live, a Short or a stream YouTube gives only in pieces); never in the kids mode
+        downloadIcon_->visible =
+            gates.download && session_.downloads().available() && !shorts_ && !streams_.live && streams_.hls.empty();
+        refreshDownload();
         subscribeIcon_->visible = gates.subscribe;  // signed out: the channel is followed on the console
         const std::size_t queued = state.queueSize;
         queueIcon_->visible = gates.queue;
@@ -588,6 +607,121 @@ private:
         ui::Application* app = ui::Application::current();
         const ui::View* focused = app != nullptr ? app->focus().focused() : nullptr;
         return focused != nullptr && row_->isAncestorOf(focused);
+    }
+
+    // ---- the suggestions: what YouTube proposes after this video, as a row of cards under the icons
+
+    struct Suggested {
+        youtube::Video video;
+        std::size_t queueIndex = 0;  // where it is in the playlist being played (0: not from it)
+        bool waiting = false;        // from the user's own queue (△): it leaves the queue when it plays
+    };
+
+    // What the row lists, what plays next first: the user's queue, then the rest of the playlist, then the video
+    // YouTube would play next and its other related videos. A video once; no playlist, channel or Short the
+    // settings hide.
+    std::vector<Suggested> suggested() const {
+        std::vector<Suggested> all;
+        const auto add = [&](const youtube::Video& video, std::size_t queueIndex, bool waiting) {
+            if (video.id.empty() || video.id == videoId_ || video.playlist || video.isChannel ||
+                (video.isShort && !session_.settings().shorts)) {
+                return;
+            }
+            for (const Suggested& known : all) {
+                if (known.video.id == video.id) {
+                    return;
+                }
+            }
+            all.push_back({video, queueIndex, waiting});
+        };
+        if (shorts_) {
+            return all;
+        }
+        for (const youtube::Video& video : session_.watchQueue()) {
+            add(video, 0, true);
+        }
+        for (std::size_t i = index_ + 1; queue_ && i < queue_->size(); ++i) {
+            add((*queue_)[i], i, false);
+        }
+        if (nextVideo_ && queueNext_ == 0) {
+            add(*nextVideo_, 0, false);
+        }
+        for (const youtube::Video& video : related_) {
+            add(video, 0, false);
+        }
+        return all;
+    }
+
+    bool suggestionsFocused() const {
+        ui::Application* app = ui::Application::current();
+        const ui::View* focused = app != nullptr ? app->focus().focused() : nullptr;
+        return focused != nullptr && suggestSection_->isAncestorOf(focused);
+    }
+
+    // ↓ from the row: the cards show under it, the focus on the first; false when there is nothing to propose
+    bool openSuggestions() {
+        std::vector<Suggested> all = suggested();
+        ui::Application* app = ui::Application::current();
+        if (all.empty() || app == nullptr) {
+            return false;
+        }
+        std::vector<youtube::Video> videos;
+        for (const Suggested& one : all) {
+            videos.push_back(one.video);
+        }
+        suggestions_ = std::move(all);
+        suggest_->setSource(std::make_unique<VideosSource>(
+            std::move(videos), [this](const youtube::Video& video) { playSuggested(video.id); },
+            VideosSource::Action(), true));
+        suggestSection_->visible = true;
+        shade_->whole = true;
+        showBar();
+        markDirty();
+        if (ui::View* first = suggest_->itemView(0)) {
+            app->focus().focus(first);
+        }
+        return true;
+    }
+
+    // ↑ or ◯ from the cards: back to the row
+    void closeSuggestions(bool toRow) {
+        if (!suggestSection_->visible) {
+            return;
+        }
+        suggestSection_->visible = false;
+        shade_->whole = false;
+        markDirty();
+        if (toRow) {
+            focusRow();
+        }
+    }
+
+    // a card pressed: that video in place of this one (within the playlist when it is from it)
+    void playSuggested(const std::string& id) {
+        for (const Suggested& one : suggestions_) {
+            if (one.video.id != id) {
+                continue;
+            }
+            if (one.waiting) {
+                auto& waiting = session_.watchQueue();
+                for (auto it = waiting.begin(); it != waiting.end(); ++it) {
+                    if (it->id == id) {
+                        waiting.erase(it);
+                        break;
+                    }
+                }
+            }
+            session_.rememberWatched(one.video);  // signed out: the console's history, with what the card says
+            AppSession* shared = &session_;
+            Queue queue = one.queueIndex > 0 ? queue_ : nullptr;
+            const std::size_t index = one.queueIndex;
+            later([shared, id, queue, index] {
+                if (ui::Application* app = ui::Application::current()) {
+                    app->replaceTop(makePlayer(*shared, id, queue, index));
+                }
+            });
+            return;
+        }
     }
 
     // ↑ / ↓ / △ / OPTIONS: the bar, with the focus on Pause/Lecture
@@ -632,7 +766,7 @@ private:
     bool relatedFocused() const {
         ui::Application* app = ui::Application::current();
         const ui::View* focused = app != nullptr ? app->focus().focused() : nullptr;
-        return focused != nullptr && related_ != nullptr && related_->isAncestorOf(focused);
+        return focused != nullptr && relatedOverlay_ != nullptr && relatedOverlay_->isAncestorOf(focused);
     }
 
     // ↓ again from the bar's row: the related videos of the one playing, over the picture, the first focused
@@ -641,7 +775,7 @@ private:
             showBar();  // the page has not answered yet, or has no related video
             return;
         }
-        related_->visible = true;
+        relatedOverlay_->visible = true;
         showBar();
         if (ui::Application* app = ui::Application::current()) {
             if (ui::View* first = relatedRow_->focusEntry()) {
@@ -653,8 +787,8 @@ private:
 
     // ◯ (or ↑): the rail goes and the focus comes back to the bar's row
     void hideRelated() {
-        if (related_ != nullptr) {
-            related_->visible = false;
+        if (relatedOverlay_ != nullptr) {
+            relatedOverlay_->visible = false;
         }
         if (ui::Application* app = ui::Application::current()) {
             app->focus().focus(pauseIcon_);
@@ -667,7 +801,7 @@ private:
     void playRelated(const youtube::Video& video) {
         AppSession* shared = &session_;
         const std::string id = video.id;
-        related_->visible = false;
+        relatedOverlay_->visible = false;
         later([shared, id] {
             if (ui::Application* app = ui::Application::current()) {
                 app->replaceTop(makePlayer(*shared, id));
@@ -680,7 +814,7 @@ private:
         relatedVideos_ = related;
         relatedRow_->setSource(std::make_unique<VideosSource>(
             relatedVideos_, [this](const youtube::Video& video) { playRelated(video); }, VideosSource::Action{}));
-        if (relatedVideos_.empty() && related_->visible) {
+        if (relatedVideos_.empty() && relatedOverlay_->visible) {
             hideRelated();
         }
     }
@@ -691,6 +825,34 @@ private:
             app->focus().focus(this);
         }
         showBar();
+        markDirty();
+    }
+
+    // ◯ on the timeline or the row, ↑ on the timeline: back to the video with nothing over it, at once
+    void hideControls() {
+        if (ui::Application* app = ui::Application::current(); app != nullptr && (rowFocused() || timelineFocused())) {
+            app->focus().focus(this);
+        }
+        barUntil_ = 0;
+        setBarShown(false);
+        markDirty();
+    }
+
+    // the timeline level (between the video and the icons): selected, Left / Right seek as on the video
+    bool timelineFocused() const {
+        ui::Application* app = ui::Application::current();
+        return app != nullptr && app->focus().focused() == progress_;
+    }
+
+    void focusTimeline() {
+        if (!progress_->visible) {  // a live has no timeline: the icons
+            focusRow();
+            return;
+        }
+        showBar();
+        if (ui::Application* app = ui::Application::current()) {
+            app->focus().focus(progress_);
+        }
         markDirty();
     }
 
@@ -854,6 +1016,68 @@ private:
     }
 
     // "Enregistrer": "À regarder plus tard" and the account's playlists; the chosen one gets the video
+    // ---- downloads: the video kept on the console (the Téléchargements tab)
+
+    // the icon and its name, as the download is
+    void refreshDownload() {
+        downloadGeneration_ = session_.downloads().generation();
+        const auto d = session_.downloads().find(videoId_);
+        ui::Icon shape = ui::Icon::Download;
+        std::string label = ui::tr("player.download");
+        if (d) {
+            switch (d->state) {
+            case DownloadState::Queued:
+            case DownloadState::Downloading:
+                label = ui::tr("player.download.progress", {std::to_string(d->percent())});
+                break;
+            case DownloadState::Paused:
+                label = ui::tr("player.download.paused");
+                break;
+            case DownloadState::Failed:
+                label = ui::tr("player.download.failed");
+                break;
+            case DownloadState::Done:
+                shape = ui::Icon::DownloadDone;
+                label = ui::tr("player.download.done");
+                break;
+            }
+        }
+        if (shape != downloadIcon_->icon()) {
+            downloadIcon_->setIcon(shape);
+        }
+        if (label != downloadIcon_->label()) {
+            downloadIcon_->setLabel(label);
+        }
+    }
+
+    // Télécharger: the video waits in the downloads (it goes on there when it was paused or failed)
+    void download() {
+        if (kidsPlayer(session_.settings())) {
+            return;  // the kids mode keeps nothing of a child's watching on the console
+        }
+        Downloads& downloads = session_.downloads();
+        if (const auto d = downloads.find(videoId_)) {
+            if (d->state == DownloadState::Paused || d->state == DownloadState::Failed) {
+                downloads.resume(videoId_);
+                toast(ui::tr("downloads.resumed"));
+            } else {
+                toast(ui::tr(d->state == DownloadState::Done ? "downloads.already_done" : "downloads.already"));
+            }
+            refreshDownload();
+            return;
+        }
+        Download details;
+        details.videoId = videoId_;
+        details.title = !streams_.title.empty() ? streams_.title : title_->text();
+        details.channelName = channelName_;
+        details.channelId = channelId();
+        details.durationSeconds = streams_.durationSeconds > 0 ? streams_.durationSeconds
+                                                               : static_cast<int>(lastDuration_);
+        details.durationText = details.durationSeconds > 0 ? clockText(details.durationSeconds) : std::string();
+        toast(ui::tr(downloads.add(details) ? "downloads.added" : "downloads.not_added"));
+        refreshDownload();
+    }
+
     void save() {
         AppSession* shared = &session_;
         const std::string id = videoId_;
@@ -901,6 +1125,18 @@ private:
             [title](core::Result<core::Unit> added) {
                 toast(added.ok() ? ui::tr("player.saved", {title}) : errorText(added.error()));
             });
+    }
+
+    // the description panel on the right; the video keeps playing under it
+    void openDescription() {
+        VideoAbout about;
+        about.title = streams_.title;
+        about.channel = channelName_;
+        about.views = viewsText_;
+        about.date = dateText_;
+        about.description = streams_.description;
+        ui::View* opener = focusedNow();
+        showModal(opener, std::make_unique<DescriptionPanel>(about));
     }
 
     // the comments panel on the right; the video keeps playing under it
@@ -1092,8 +1328,10 @@ private:
         ui::View* opener = focusedNow();
         showModal(opener, ui::makeChoiceDialog(ui::tr("player.speed"), names, selected, [this](int index) {
             speed_ = youtube::playbackSpeeds()[static_cast<std::size_t>(index)];
+            session_.settings().speedPercent = static_cast<int>(speed_ * 100 + 0.5);  // for the next videos too
+            session_.saveSettings();
             if (engine_) {
-                engine_->setSpeed(speed_);
+                engine_->setSpeed(playingSpeed());
             }
             refreshSettings();
         }));
@@ -1119,7 +1357,7 @@ private:
             streams_.audioTrack = track.id;
             streams_.audio = track.url;
             engine_->load(streams_.video, std::max(lastPosition_, engine_->state().position), streams_.audio);
-            engine_->setSpeed(speed_);
+            engine_->setSpeed(playingSpeed());
             refreshSettings();
         }));
     }
@@ -1133,19 +1371,33 @@ private:
         const int selected = captionIndex() + 1;
         showModal(opener, ui::makeChoiceDialog(ui::tr("player.subtitles"), names, selected, [this](int index) {
             captionLanguage_ = index > 0 ? streams_.captions[static_cast<std::size_t>(index - 1)].language : "";
+            session_.settings().captionLanguage = captionLanguage_;  // for the next videos too ("": off)
+            session_.saveSettings();
             applyCaption();
         }));
     }
 
-    // the chosen language in the current streams' tracks (a restart may get them from another client), -1: none
+    // the chosen language in the current streams' tracks (a restart may get them from another client), -1: none.
+    // A video without that very track gets one of the same language ("en" kept from a video, "en-GB" here).
     int captionIndex() const {
-        for (std::size_t i = 0; i < streams_.captions.size() && !captionLanguage_.empty(); ++i) {
+        if (captionLanguage_.empty()) {
+            return -1;
+        }
+        const auto base = [](const std::string& tag) { return tag.substr(0, tag.find_first_of("-_")); };
+        int close = -1;
+        for (std::size_t i = 0; i < streams_.captions.size(); ++i) {
             if (streams_.captions[i].language == captionLanguage_) {
                 return static_cast<int>(i);
             }
+            if (close < 0 && base(streams_.captions[i].language) == base(captionLanguage_)) {
+                close = static_cast<int>(i);
+            }
         }
-        return -1;
+        return close;
     }
+
+    // a live plays at its own pace whatever speed was kept
+    double playingSpeed() const { return streams_.live ? 1.0 : speed_; }
 
     // captions are added to mpv when chosen (each one is a download)
     void applyCaption() {
@@ -1199,19 +1451,25 @@ private:
             togglePause();
             return true;
         });
-        bind(platform::Action::Left, "", [this] {
-            return rowFocused() || relatedFocused() ? false : (seekBy(-1), true);
-        });
-        bind(platform::Action::Right, "", [this] {
-            return rowFocused() || relatedFocused() ? false : (seekBy(1), true);
-        });
-        // with chapters: the previous / next one; else a minute back / on
+        const auto inRows = [this] { return rowFocused() || suggestionsFocused() || relatedFocused(); };
+        bind(platform::Action::Left, "", [this, inRows] { return inRows() ? false : (seekBy(-1), true); });
+        bind(platform::Action::Right, "", [this, inRows] { return inRows() ? false : (seekBy(1), true); });
+        // L1 / R1: 10 s back / on, more held (← / → go by 2 s)
         bind(platform::Action::L1, "", [this] {
-            chapters_.empty() ? seekSeconds(-60) : seekChapter(-1);
+            jumpBy(-1);
             return true;
         });
         bind(platform::Action::R1, "", [this] {
-            chapters_.empty() ? seekSeconds(60) : seekChapter(1);
+            jumpBy(1);
+            return true;
+        });
+        // L2 / R2, with chapters: the previous / next one; else a minute back / on
+        bind(platform::Action::L2, "", [this] {
+            chapterOrMinute(-1);
+            return true;
+        });
+        bind(platform::Action::R2, "", [this] {
+            chapterOrMinute(1);
             return true;
         });
         // ↑ / ↓ put the focus on the row; Shorts keep them for the previous / next Short (the row on △ / OPTIONS)
@@ -1219,7 +1477,13 @@ private:
         bind(platform::Action::Down, "", [this] { return upOrDown(1); });
         // △ and the OPTIONS button: the row, and back to the video
         const auto toggleRow = [this] {
-            rowFocused() ? leaveRow() : focusRow();
+            if (relatedFocused()) {
+                hideRelated();
+            } else if (suggestionsFocused()) {
+                closeSuggestions(true);
+            } else {
+                rowFocused() ? leaveRow() : focusRow();
+            }
             return true;
         };
         bind(platform::Action::Options, "", toggleRow);
@@ -1233,14 +1497,20 @@ private:
                 hideRelated();
                 return true;
             }
-            if (rowFocused()) {
-                leaveRow();
+            if (suggestionsFocused()) {
+                closeSuggestions(true);
+                return true;
+            }
+            if (rowFocused() || timelineFocused()) {
+                hideControls();
                 return true;
             }
             return false;  // the application pops the player
         });
     }
 
+    // The levels, from the video down: the timeline, the icons, the suggestions. ↓ one level down, ↑ one level up
+    // (from the timeline: the video alone); on the video alone both select the timeline. Shorts: the next Short.
     bool upOrDown(int direction) {
         if (relatedFocused()) {
             if (direction < 0) {  // ↑: back to the bar's row
@@ -1248,16 +1518,32 @@ private:
             }
             return true;  // ← / → browse the rail, ✕ plays the focused card
         }
-        if (rowFocused()) {
+        if (suggestionsFocused()) {
+            if (direction < 0) {
+                closeSuggestions(true);  // ↑: back to the icons
+            }
+            showBar();
+        } else if (rowFocused()) {
             if (direction > 0 && kidsPlayer(session_.settings())) {
                 showRelated();  // the kids mode: ↓ again shows the related videos over the picture
                 return true;
             }
-            showBar();  // one row: the focus stays in it
+            // ↓: the suggestions under the row (else the focus stays in it); ↑: the timeline
+            if (direction < 0) {
+                progress_->visible ? focusTimeline() : hideControls();  // a live has no timeline
+            } else if (!openSuggestions()) {
+                showBar();
+            }
+        } else if (timelineFocused()) {
+            if (direction < 0) {
+                hideControls();
+            } else {
+                focusRow();
+            }
         } else if (shorts_) {
             nextShort(direction);
         } else {
-            focusRow();
+            focusTimeline();
         }
         return true;
     }
@@ -1313,7 +1599,7 @@ private:
 
     int chapterAt(double seconds) const { return player::chapterAt(chapterStarts(), seconds); }
 
-    // L1 / R1 with chapters: the previous one (or the start of this one), the next one
+    // L2 / R2 with chapters: the previous one (or the start of this one), the next one
     void seekChapter(int direction) {
         if (!engine_ || streams_.live) {
             showBar();
@@ -1328,15 +1614,32 @@ private:
         showBar();
     }
 
+    // ← / →: 2 s, more held (player::seekStep)
     void seekBy(int direction) {
-        const std::int64_t t = now();
-        const bool held = direction == lastDirection_ && t - lastSeekPressMs_ < kHoldGapMs;
-        if (!held) {
-            holdStartMs_ = t;
-        }
         lastDirection_ = direction;
-        lastSeekPressMs_ = t;
-        seekSeconds(direction * player::seekStep(t - holdStartMs_));
+        seekSeconds(direction * hold_.press(direction, now(), player::seekStep));
+    }
+
+    // L1 / R1: 10 s, more held (player::jumpStep)
+    void jumpBy(int direction) {
+        lastDirection_ = direction;
+        seekSeconds(direction * hold_.press(2 * direction, now(), player::jumpStep));
+    }
+
+    // L2 / R2: held, one chapter every kChapterGapMs (at the repeat's pace they would all go by at once); without
+    // chapters a minute a press, repeated as it comes
+    void chapterOrMinute(int direction) {
+        if (chapters_.empty()) {
+            seekSeconds(direction * 60.0);
+            return;
+        }
+        const std::int64_t t = now();
+        ui::Application* app = ui::Application::current();
+        if (app != nullptr && app->repeating() && t - lastChapterMs_ < kChapterGapMs) {
+            return;
+        }
+        lastChapterMs_ = t;
+        seekChapter(direction);
     }
 
     void seekSeconds(double delta) {
@@ -1361,18 +1664,43 @@ private:
         const int height = maxHeight_;
         const std::string invidious = session_.settings().invidious;
         const core::CancelToken cancel = token_;
-        run<core::Result<youtube::Streams>>(
-            [shared, id, height, invidious, cancel, kids = kidsPlayer(session_.settings()),
-             band = kidsBandOf(session_.settings())] {
-                // the kids player first: the ordinary clients refuse made-for-kids videos
-                return kids ? shared->youtube().kidsStreams(id, height, band, cancel)
-                            : shared->youtube().streams(id, height, invidious, cancel);
-            },
-            [this, at, generation](core::Result<youtube::Streams> streams) {
-                if (generation == startGeneration_) {  // a later start (another quality) supersedes this one
-                    onStreams(std::move(streams), at);
+        const bool kids = kidsPlayer(session_.settings());
+        bool useDownloaded = false;
+        youtube::Streams local;
+        if (!kids) {  // the kids mode never keeps or uses downloaded videos
+            if (const auto files = session_.downloads().files(videoId_)) {
+                // downloaded: its files on the console, nothing asked of YouTube to play it (the page, the comments
+                // and SponsorBlock still are, when there is a connection)
+                const auto d = session_.downloads().find(videoId_);
+                local.video = files->video;
+                local.audio = files->audio;
+                local.client = "download";
+                local.title = d ? d->title : std::string();
+                local.channelId = d ? d->channelId : std::string();
+                local.height = d ? d->height : 0;
+                local.durationSeconds = d ? d->durationSeconds : 0;
+                useDownloaded = true;
+            }
+        }
+        if (useDownloaded) {
+            later([this, at, generation, local] {
+                if (generation == startGeneration_) {
+                    onStreams(core::Result<youtube::Streams>(local), at);
                 }
             });
+        } else {
+            run<core::Result<youtube::Streams>>(
+                [shared, id, height, invidious, cancel, kids, band = kidsBandOf(session_.settings())] {
+                    // the kids player first: the ordinary clients refuse made-for-kids videos
+                    return kids ? shared->youtube().kidsStreams(id, height, band, cancel)
+                                : shared->youtube().streams(id, height, invidious, cancel);
+                },
+                [this, at, generation](core::Result<youtube::Streams> streams) {
+                    if (generation == startGeneration_) {  // a later start (another quality) supersedes this one
+                        onStreams(std::move(streams), at);
+                    }
+                });
+        }
         if (!extrasLoaded_) {
             extrasLoaded_ = true;
             const bool sponsorBlock = session_.settings().sponsorBlock;
@@ -1454,12 +1782,38 @@ private:
         engine_.reset();
         player::EngineOptions options = engineOptions(session_, streams_.userAgent);
         options.loop = shorts_;  // a Short starts again at its end, as on YouTube
+        // Pre-load (the setting): a file of its own from YouTube (not a live, a Short, a playlist or a download),
+        // read that far ahead into the disk
+        const int preloadMinutes = session_.settings().preloadMinutes;
+        preload_ = preloadMinutes != 0 && !shorts_ && !streams_.live && streams_.hls.empty() &&
+                   streams_.client != "download";
+        preloadWhole_ = preload_ && preloadMinutes == kPreloadWhole;
+        loadedTold_ = false;
+        if (preload_) {
+            // at most 9 GiB on the disk, and never into the space the console keeps free (kSpareBytes): with less
+            // room than a minute of the video, it reads ahead in memory as without Pre-load
+            const long long free = core::freeBytes(core::dataRoot());
+            const double budget = std::min(9.0 * 1024 * 1024 * 1024,
+                                           free > 0 ? static_cast<double>(free - kSpareBytes) : 9.0 * 1024 * 1024 * 1024);
+            const double room = secondsIn(streams_.video, budget, 4 * 3600);
+            const auto folder = core::dataPath("stream-cache");
+            if (folder && room >= 60) {
+                options.cacheDir = *folder;
+                options.cacheSeconds = std::min(room, preloadWhole_ ? 1e9 : preloadMinutes * 60.0);
+                options.readRange = rangeReader(session_.http(), streams_.userAgent);
+                PF_LOG_INFO("player: pre-load %.0f s (%lld MB free)", options.cacheSeconds, free / (1024 * 1024));
+            } else {
+                PF_LOG_INFO("player: pre-load off: %lld MB free", free / (1024 * 1024));
+                preload_ = preloadWhole_ = false;
+            }
+        }
         engine_ = player::Engine::create(options, [] {});
+        loadStartedMs_ = now();
         if (!engine_) {
             showError(core::makeError(core::ErrorKind::BadResponse, "the player could not start"));
             return;
         }
-        engine_->setSpeed(speed_);
+        engine_->setSpeed(playingSpeed());
         engine_->setVolume(session_.settings().volume);
         if (!streams_.hls.empty()) {
             engine_->loadPlaylist(streams_.hls, streams_.live ? 0 : at);
@@ -1510,9 +1864,13 @@ private:
         channelName_ = core::withoutEmoji(next.owner.name);
         channelAvatar_ = next.owner.avatar;
         rememberHere();  // the channel's name is known now
+        viewsText_ = next.viewsText;
+        dateText_ = next.dateText;
         refreshRow();
         if (kidsPlayer(session_.settings())) {
             reloadRelated(next.related);  // the rail under the bar's row
+        } else {
+            related_ = next.related;
         }
         if (!nextVideo_) {  // (else the playlist's next video)
             if (const youtube::Video* video =
@@ -1659,11 +2017,25 @@ private:
                 recordProgress(true);
             }
         }
+        if (preloadWhole_ && state.loadedToEnd && !loadedTold_ && frameShown_) {  // said once: it can be watched whole
+            loadedTold_ = true;
+            PF_LOG_INFO("player: %s: loaded whole after %lld s", videoId_.c_str(),
+                        static_cast<long long>((t - loadStartedMs_) / 1000));
+            toast(ui::tr("player.loaded.toast"));
+        }
         refreshPause(state.paused);
+        if (downloadIcon_->visible && session_.downloads().generation() != downloadGeneration_) {
+            refreshDownload();  // its name follows the download's progress
+        }
+        if (session_.watchQueue().size() != queuedShown_) {  // a suggestion was queued (△): the Queue icon follows
+            queuedShown_ = session_.watchQueue().size();
+            refreshRow();
+        }
         if (bar_->visible) {
             refreshBar(state);
-            if (t > barUntil_ && !state.paused && !seek_.pending() && !rowFocused()) {
-                setBarShown(false);  // not while the row has the focus
+            if (t > barUntil_ && !state.paused && !seek_.pending() && !rowFocused() && !suggestionsFocused() &&
+                !timelineFocused()) {
+                setBarShown(false);  // not while the timeline, the row or a suggestion has the focus
             }
         }
         if (!bar_->visible) {  // no preview without its bar
@@ -1885,6 +2257,13 @@ private:
     std::vector<youtube::Segment> segments_;
     std::vector<bool> skipped_;
     std::optional<youtube::Video> nextVideo_;
+    std::vector<youtube::Video> related_;    // the video page's related videos, as YouTube orders them
+    std::size_t queuedShown_ = 0;            // the queue's length the row was last made for
+    std::string viewsText_;                  // the video page's "… vues" and date, for the description panel
+    std::string dateText_;
+    std::vector<Suggested> suggestions_;     // what the suggestions row lists while it shows
+    ui::Box* suggestSection_ = nullptr;
+    ui::HList* suggest_ = nullptr;
     std::string nextShownId_;  // the video the "À suivre" card shows
     Queue queue_;                // the playlist played, when there is one
     std::size_t queueNext_ = 0;  // where nextVideo_ is in it (0: not from it)
@@ -1897,7 +2276,7 @@ private:
     ui::ImageView* nextImage_ = nullptr;
     ui::Label* nextTitle_ = nullptr;
     ui::Label* nextCountdown_ = nullptr;
-    ui::Box* related_ = nullptr;       // the kids mode's related videos, over the picture
+    ui::Box* relatedOverlay_ = nullptr;       // the kids mode's related videos, over the picture
     ui::HList* relatedRow_ = nullptr;  // its cards
     std::vector<youtube::Video> relatedVideos_;
     ui::Box* row_ = nullptr;
@@ -1907,7 +2286,10 @@ private:
     ui::IconButton* dislikeIcon_ = nullptr;
     ui::IconButton* chatIcon_ = nullptr;
     ui::IconButton* commentsIcon_ = nullptr;
+    ui::IconButton* descriptionIcon_ = nullptr;
     ui::IconButton* saveIcon_ = nullptr;
+    ui::IconButton* downloadIcon_ = nullptr;
+    unsigned downloadGeneration_ = 0;
     ui::IconButton* subscribeIcon_ = nullptr;
     ui::IconButton* queueIcon_ = nullptr;
     ui::IconButton* channelIcon_ = nullptr;
@@ -1964,12 +2346,16 @@ private:
     bool userSubscribed_ = false;  // the same for the subscription
     bool extrasLoaded_ = false;
     bool frameShown_ = false;
+    bool preload_ = false;       // this video is read ahead into the disk (Pre-load, and a file of its own)
+    bool preloadWhole_ = false;  // and to its end: how much is on the console is said
+    bool loadedTold_ = false;    // "the whole video is loaded" was said
+    std::int64_t loadStartedMs_ = 0;
     bool errorShown_ = false;
     bool ageRefused_ = false;  // YouTube keeps this video for an account whose age is confirmed
     bool nextCancelled_ = false;
     std::int64_t barUntil_ = 0;
-    std::int64_t lastSeekPressMs_ = 0;
-    std::int64_t holdStartMs_ = 0;
+    player::SeekHold hold_;           // ← / → and L1 / R1: the steps grow as a button is held
+    std::int64_t lastChapterMs_ = 0;  // the last chapter seek of L2 / R2
     int lastDirection_ = 0;
 };
 
@@ -2005,6 +2391,7 @@ void openQueue(AppSession& session, Queue queue, std::size_t index) {
 }
 
 void openVideo(AppSession& session, const std::string& videoId) {
+    session.stopLocalNews();  // nothing is asked for the dots while a video plays
     if (ui::Application* app = ui::Application::current(); app != nullptr && !videoId.empty()) {
         app->push(makePlayer(session, videoId));
     }

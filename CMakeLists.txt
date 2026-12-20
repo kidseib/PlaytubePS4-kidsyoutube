@@ -8,7 +8,7 @@ if(PLATFORM_PS4 AND NOT CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{OPENORBIS}/cmake/ps4.cmake" CACHE FILEPATH "")
 endif()
 
-project(Playtube VERSION 1.4.0 LANGUAGES C CXX)
+project(Playtube VERSION 1.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,10 @@ message(STATUS "app identity: \"${PLAYTUBE_APP_TITLE}\" ${PLAYTUBE_APP_TITLE_ID}
 # Diagnostic builds only (never a release): the app closes by itself a second after its first frame, so that a
 # script can start it again and again (to look for a crash that shows once in many starts).
 option(PLAYTUBE_START_LOOP "Diagnostic: close a second after the first frame" OFF)
+option(PLAYTUBE_GUARD_RACE "Diagnostic: at start, two threads on the first initialization of the same static" OFF)
+if(PLAYTUBE_GUARD_RACE)
+    add_compile_definitions(PLAYTUBE_GUARD_RACE=1)
+endif()
 if(PLAYTUBE_START_LOOP)
     add_compile_definitions(PLAYTUBE_START_LOOP=1)
 endif()
@@ -82,6 +86,7 @@ add_library(playtube_base STATIC
     src/core/signals.cpp
     src/core/crash_log.cpp
     src/core/strings.cpp
+    src/core/thread_number.cpp
     src/core/task.cpp
     src/core/utf.cpp
 )
@@ -213,17 +218,22 @@ add_library(playtube_core STATIC
     src/app/gallery.cpp
     src/app/settings.cpp
     src/app/update.cpp
+    src/app/changelog.cpp
+    src/app/news.cpp
     src/app/local_library.cpp
+    src/app/downloads.cpp
     src/app/crash_report.cpp
     src/app/profiles.cpp
     src/app/progress.cpp
     src/app/kids.cpp
     src/app/shell/cards.cpp
     src/app/shell/channel_screen.cpp
+    src/app/shell/downloads_screen.cpp
     src/app/shell/playlist_screen.cpp
     src/app/shell/chat_panel.cpp
     src/app/shell/kids_screen.cpp
     src/app/shell/comments_panel.cpp
+    src/app/shell/description_panel.cpp
     src/app/shell/autoplay.cpp
     src/app/shell/chrome.cpp
     src/app/shell/setup_screen.cpp
@@ -234,6 +244,7 @@ add_library(playtube_core STATIC
     src/app/shell/trickplay_preview.cpp
     src/app/shell/watch_history.cpp
     src/app/shell/player_screen.cpp
+    src/app/shell/segment_bar.cpp
     src/app/shell/player_settings.cpp
     src/app/shell/row_screens.cpp
     src/app/shell/licenses.cpp
@@ -244,6 +255,7 @@ add_library(playtube_core STATIC
     src/app/shell/signin_screen.cpp
     src/app/shell/states.cpp
     src/app/shell/subscriptions_screen.cpp
+    src/app/shell/channels_screen.cpp
     src/app/shell/tab_screens.cpp
     src/app/shell/video_pages.cpp
 )
@@ -260,6 +272,9 @@ if(PLATFORM_PS4)
     # every socket()/socketpair() call of the executable (curl included) goes through socket_ps4.cpp, every
     # getaddrinfo() call (FFmpeg's included) through resolver_ps4.cpp
     target_link_options(playtube PRIVATE --wrap=socket --wrap=socketpair --wrap=getaddrinfo)
+    # libc++abi's syscall(SYS_gettid) gets each thread's own number (syscall_ps4.cpp: issues #14 and #19)
+    target_sources(playtube PRIVATE src/platform/ps4/syscall_ps4.cpp)
+    target_link_options(playtube PRIVATE --wrap=syscall)
     include(cmake/ps4_pkg.cmake)
     playtube_add_ps4_pkg(playtube)
 endif()
@@ -281,7 +296,8 @@ if(NOT PLATFORM_PS4)
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/resources/i18n $<TARGET_FILE_DIR:playtube>/resources/i18n
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/resources/licenses
             $<TARGET_FILE_DIR:playtube>/resources/licenses
-        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/THIRD_PARTY_LICENSES $<TARGET_FILE_DIR:playtube>/resources/)
+        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/THIRD_PARTY_LICENSES $<TARGET_FILE_DIR:playtube>/resources/
+        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/CHANGELOG.md $<TARGET_FILE_DIR:playtube>/resources/)
     add_dependencies(playtube playtube_resources)
 endif()
 
@@ -299,8 +315,11 @@ endif()
 
 if(PLAYTUBE_FUZZ)
     enable_testing()
-    foreach(name url redact raster image youtube crash_log)
+    foreach(name url redact raster image youtube crash_log changelog)
         add_executable(fuzz_${name} fuzz/fuzz_${name}.cpp)
+        if(name STREQUAL "changelog")  # the app's parser alone (the rest of the app is not needed)
+            target_sources(fuzz_${name} PRIVATE src/app/changelog.cpp)
+        endif()
         target_link_libraries(fuzz_${name} PRIVATE playtube_net playtube_render playtube_ui playtube_youtube)
         target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer)
         playtube_set_warnings(fuzz_${name})

@@ -2,6 +2,7 @@
 
 #include <initializer_list>
 #include <map>
+#include <condition_variable>
 #include <mutex>
 #include <set>
 #include <string>
@@ -48,7 +49,12 @@ public:
     void setTokenDelay(int milliseconds);                // the token endpoint answers this late
     // GitHub's latest release at /github/latest: `version`, its package (`package`, digest included) at
     // /github/Playtube.pkg; an empty version answers 404.
-    void publishRelease(std::string version, std::string package);
+    // the latest release GitHub answers; `notes`: its text (what is new in it)
+    void publishRelease(std::string version, std::string package, std::string notes = {});
+    // true: the release's package is not answered until released with false (a download in progress)
+    void holdPackage(bool hold);
+    // true: the channels' public feeds (/feeds/videos.xml) are not answered until released with false
+    void holdFeeds(bool hold);
     // The video page (WEB next) gets these chapters: (start in ms, title) pairs.
     void setChapters(std::vector<std::pair<int, std::string>> chapters);
     // The signed-in video state (TV next) without its like count, as YouTube sometimes answers.
@@ -86,6 +92,10 @@ private:
     bool likeCountHidden_ = false;
     std::string releaseVersion_;
     std::string releasePackage_;
+    std::string releaseNotes_;
+    bool holdPackage_ = false;
+    bool holdFeeds_ = false;
+    std::condition_variable packageReleased_;
 };
 
 }  // namespace playtube::test

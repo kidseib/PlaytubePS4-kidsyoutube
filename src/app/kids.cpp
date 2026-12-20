@@ -120,6 +120,7 @@ PlayerGates playerGates(const Settings& settings, const PlayerGatesInput& input)
     gates.chat = input.live && input.hasChat && !kids;
     gates.comments = !kids;
     gates.queue = input.queueSize > 0 && !kids;
+    gates.download = !kids;  // no download, no saved video for a child
     gates.history = watchHistoryAllowed(settings, input.accountSignedIn);
     return gates;
 }

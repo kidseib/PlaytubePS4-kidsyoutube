@@ -1,7 +1,142 @@
 # Changelog
 
-## 1.4.0 (2026-12-05)
+## 1.5.0 (2026-12-20)
 
+Upstream 1.7.1 is merged here (upstream 1.4.0 through 1.7.1), adapted for the kids app; the kids features stay as
+they were.
+
+- Playtube could close at start with CE-34878-0 on the PS4 because its threads shared one number (upstream 1.5.1,
+  from the crash reports of 1.4.3). Also fixed: a WebP picture could damage memory while loading (upstream 1.4.3).
+- Seeking works along the timeline again: Down selects the progress bar, Left / Right and the left stick move 2 s
+  a press, L1 / R1 move 10 s, L2 / R2 move between chapters, and held they go faster (upstream 1.7.0 and 1.7.1).
+- The settings are in six cards, each a page of its own; the update check moved to About, and the kids mode switch
+  stays in Home and videos (upstream 1.7.0). The kids app's own parent screen is unchanged.
+- Suggestions and the video description in the player (upstream 1.4.0): the ordinary app gets both; the kids app
+  keeps its related-videos rail, and the suggestions never open there.
+- Downloads in groups, with search and disk space, and Pre-load (upstream 1.5.0 and 1.6.0): the ordinary app gets
+  them; the kids app hides Download and refuses downloads and the Downloads tab, so nothing of a child's watching is
+  kept on the console.
+- A Channels tab, what's new dots on Subscriptions and Channels, and what's new in the settings (upstream 1.6.0 and
+  1.7.0): the ordinary app gets them; the kids app cannot reach those tabs or the dots.
+- Arabic, a larger interface, playback speed and subtitles kept between videos, and the update download's state
+  staying correct when its page closes (upstream 1.4.1, 1.4.2, 1.7.0).
+- The crash report asks what you were doing before the crash, and still opens a new issue on this repository in the
+  kids app (upstream 1.4.3).
+- Fixed for the kids app: the kids mode switch was missing from the new settings pages; Download appeared in the
+  kids player; the new tabs (Channels, Downloads, Library, Subscriptions) could be opened by code in the kids mode;
+  the related rail conflicted with the new timeline and suggestions focus levels; the console history settings and
+  the new local data are refused in the kids mode.
+- The ordinary app still builds as Playtube, title id `PLTB00000`; the kids app still builds as Playtube Kids, title
+  id `PLTB00002`, data folder `/data/PlaytubeKids`, with its own updates and crash reports.
+
+## 1.7.1 (2026-12-18)
+
+- Finer seeking: Left / Right and the left stick move 2 s a press, L1 / R1 move 10 s, and L2 / R2 now jump between
+  chapters (a minute without chapters). Held, they go on faster. (requested by @Tony7750)
+
+## 1.7.0 (2026-12-18)
+
+- The settings in six categories: Display, Playback, Home and videos, SponsorBlock, Account and history, and
+  About. Each is a card with its icon that opens a page of its own.
+- The player's progress bar can be selected: Down from the video selects it (thicker, with a round handle) and
+  Left / Right move along it; Down again goes to the buttons, Up back. The part of the video already loaded
+  always shows on it. (requested by @jinzaikoza-maker)
+- Fixed: once the bar was brought up, Left / Right and the left stick went from one button to the next instead of
+  moving along the timeline; only L1 / R1 sought. Down now selects the timeline, where they seek. (reported by
+  @Tony7750)
+- A dot shows what is new since your last visit: on the Subscriptions tab and its new videos, and on the
+  Channels tab and the channels with something new. (requested by @jinzaikoza-maker)
+
+## 1.6.0 (2026-12-17)
+
+- Downloads in groups: Triangle on a download puts it in a group, new or existing, moves it to another one or
+  takes it out. A group is one card in the Downloads tab and opens on its videos; Triangle on it renames or
+  deletes it (its videos stay). (requested by @jinzaikoza-maker)
+- Search the downloads by title or channel: the button at the top of the Downloads tab, or Triangle on a
+  download. (requested by @jinzaikoza-maker)
+- The Downloads tab shows the space the downloads take and the space left on the console. (requested by
+  @jinzaikoza-maker)
+- A Channels tab: your subscribed channels with their picture and subscribers, those with the newest videos first.
+  Without an account, the channels followed on the console. (requested by @jinzaikoza-maker)
+- In the player, Circle or Up on the row of buttons hides the bar at once instead of leaving it on screen; the
+  video goes on. (requested by @jinzaikoza-maker)
+- What's new, in the settings: each version and what it brought. Before an update downloads, its window shows
+  what is new in it. (requested by @jinzaikoza-maker)
+- Fixed: a white frame grew to the edges of the screen when a video started or its bar was hidden. The frame that
+  follows the focus flew to the player itself.
+
+## 1.5.1 (2026-12-16)
+
+- Fixed: Playtube could close at start with the error CE-34878-0. The PS4's C library gave all of Playtube's
+  threads the same number, so two of them starting together looked like an endless loop. (reported by @yukera
+  and @synixsynix404-collab)
+
+## 1.5.0 (2026-12-15)
+
+- Downloads: Download, in the player's row, keeps a video on the console to watch it later, even without a
+  connection (not for live streams and Shorts). The new Downloads tab, just before the settings, shows how far each
+  one got and how fast; Cross plays a finished one, Triangle pauses, resumes or deletes one. A download picks up
+  where it stopped the next time Playtube opens, and stops with a message when the console runs short of space
+  (Playtube always leaves 1 GB free). (requested by @jinzaikoza-maker)
+- Pre-load, a new setting (off by default): Playtube reads the video ahead onto the console's disk, 10 minutes, 30
+  minutes or the whole video, so that a slow connection does not stop it; the part already loaded shows on the
+  progress bar. It takes at most 9 GB, never the disk's last GB, and nothing stays once the video is closed.
+  (requested by @jinzaikoza-maker)
+- The interface runs at 60 frames a second instead of 30. (contributed by @laika02)
+- Quicker navigation: shorter animations, a held direction repeats sooner, and a row of videos moves only when the
+  focus reaches its edge. (contributed by @laika02)
+
+## 1.4.4 (2026-12-14)
+
+- A faster interface: only the parts of the screen that changed are drawn again. On a PS4, the menus are drawn
+  in about half the time, and a video skips far fewer pictures while the player's bar is shown. (contributed by
+  @laika02)
+
+## 1.4.3 (2026-12-13)
+
+- A crash while pictures load is fixed: thumbnails in the WebP format (DeArrow's, and some of YouTube's) could
+  damage the app's memory on the console.
+- The crash report now holds the crash itself (it could hold a later fault of the report's own making), and it
+  asks what you were doing when Playtube stopped.
+
+## 1.4.2 (2026-12-11)
+
+- Playtube in Arabic: choose it in the settings, or it is picked by itself when the console is in Arabic. The
+  layout itself is not mirrored yet. (requested by @alaa6a27)
+
+## 1.4.1 (2026-12-09)
+
+- The playback speed and the subtitles you chose stay from one video to the next, and when Playtube is started
+  again, until you change them. Live streams always play at normal speed. (requested by @Tony7750)
+
+## 1.4.0 (2026-12-07)
+
+- Suggestions in the player: from the row of icons, press down to see the videos YouTube proposes after this one
+  (your queue and the rest of the playlist first). Cross plays one, Triangle adds it to the queue.
+- The video's description: a new icon in the player opens it beside the playing video, with the views and the date.
+- A larger interface, closer to YouTube on a TV: three videos across the screen instead of four. "Interface size"
+  in the settings brings the former size back.
+- The home's rows only show videos: no more channels or playlists among them.
+- Fixed: some arrow symbols in titles and descriptions showed as empty boxes.
+
+## 1.3.0 (2026-12-04)
+
+- Playtube without a Google account: follow channels, see their latest videos in the Subscriptions tab and keep a
+  history, all of it on the console only. When you sign in later, Playtube offers to add those channels to your
+  account. The history on the console can be turned off or cleared in the settings.
+- A setup at the first launch: the language, a Google account or a local one, the topics of the home and a few
+  preferences. It can be skipped, and run again from the settings.
+- The left stick moves in the menus and seeks in the player, like the arrows.
+- After a crash, Playtube offers to report it at its next start: a QR code opens a ready-made report on GitHub with
+  the crash's details, nothing is sent without you. It can be turned off in the settings.
+- A video that was playing when the console went to a game or to rest mode starts again when you come back.
+- An age-restricted video now says so: YouTube only gives them to a signed-in account whose age is confirmed, and
+  Playtube cannot play them.
+- Fixed: in a dialog, two buttons with long labels could go past its edge.
+- Known limit: without an account, the Subscriptions tab also lists the channels' Shorts (YouTube's public feed
+  does not tell them apart).
+
+## 1.4.0 (2026-12-05)
 Upstream 1.3.0 is merged here, adapted for the kids app; the kids features stay as they were.
 
 - Follow channels and keep a history on the console, without a Google account (upstream 1.3.0). The ordinary app

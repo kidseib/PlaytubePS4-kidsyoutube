@@ -34,7 +34,6 @@
 #include "render/nvg_sw.hpp"
 #include "render/raster.hpp"
 #include "ui/application.hpp"
-#include "ui/frame_pacer.hpp"
 #include "ui/halo.hpp"
 #include "ui/i18n.hpp"
 #include "ui/images.hpp"
@@ -314,6 +313,9 @@ int run(const Options& options) {
         if (const auto libraryPath = profileFile(consoleUser, "library.json")) {
             session.setLibraryFile(*libraryPath);
         }
+        if (const auto newsPath = profileFile(consoleUser, "news.json")) {  // the subscriptions' dots
+            session.setNewsFile(*newsPath);
+        }
         setProgressLookup([&session](const std::string& id) { return session.progress().percent(id); });
         setQueueAdder([&session](const youtube::Video& video) { addToQueue(session, video); });
         setBrandingSource([&session](const std::string& id,
@@ -329,8 +331,10 @@ int run(const Options& options) {
         // the user's choices apply before the first frame
         session.licensesDir = resources + "/licenses";
         session.noticesFile = resources + "/THIRD_PARTY_LICENSES";
+        session.changelogFile = resources + "/CHANGELOG.md";
         const std::string uiLanguage = session.settings().language.empty() ? language : session.settings().language;
         ui::applyAccent(accentById(session.settings().accent));
+        setLargeCards(session.settings().largeInterface);
         ui::NanoVgText metrics(vg);
         if (!metrics.useFont(resources + "/fonts", uiLanguage, ui::theme().font)) {
             exitCode = 1;
@@ -368,6 +372,19 @@ int run(const Options& options) {
             });
         }
         ui::Application application(ui::Application::Services{pool, mainQueue, metrics, &images});
+        // the downloads go on from where they were (the thread waits for the app's first frames to matter little)
+        if (const auto downloadsFolder = core::dataPath("downloads")) {
+            session.setDownloadsFolder(*downloadsFolder, [&mainQueue](const Download& d) {
+                mainQueue.post([d] {  // translated on the main thread, as every text
+                    if (ui::Application* app = ui::Application::current()) {
+                        app->toast(downloadEndedText(d));
+                    }
+                });
+            });
+            if (testMode) {  // screenshots do not change with the disk: 85 GB free
+                session.downloads().freeSpace = [] { return 85LL * 1024 * 1024 * 1024; };
+            }
+        }
         application.setTransitions(!testMode);  // screenshots of script tests show screens at rest
         session.completeAccount();               // on the worker pool, now that it exists
         // a plain background: the frame is cleared to the theme's (no halo picture since 1.0)
@@ -406,6 +423,9 @@ int run(const Options& options) {
             }
             session.checkForUpdate();  // the settings tab gets a dot when a newer Playtube is published
         }
+        if (options.screen != "gallery") {
+            session.refreshLocalNews();  // signed out: the followed channels' feeds, for the Subscriptions tab's dot
+        }
         PF_LOG_INFO("startup: first frame");
 
         bool running = exitCode == 0;
@@ -413,8 +433,6 @@ int run(const Options& options) {
         int frame = 0;
         std::uint32_t last = platform::ticksMs();
         float idleMs = 0;
-        ui::FramePacer pacer;  // 30 frames a second, evenly (not in test mode nor when benchmarking)
-        const bool paced = !testMode && options.benchFrames == 0;
         while (running) {
             const std::uint32_t now = platform::ticksMs();
             float dt = std::clamp(static_cast<float>(now - last), 0.0f, 100.0f);
@@ -457,29 +475,30 @@ int run(const Options& options) {
             const double updateMs = millisecondsSince(updateStart);
 
             // test mode too: a frame that should have changed but was not redrawn fails the screenshot comparison
-            const bool redraw = !software || options.benchFrames > 0 ||
-                                (application.needsDraw() && (!paced || pacer.due(now)));
-            if (software && redraw && paced) {
-                pacer.drew(now);
-            }
+            // draw at the display's full 60 Hz cadence whenever anything changed
+            const bool redraw = !software || options.benchFrames > 0 || application.needsDraw();
             // a video under the UI (player): a new picture when mpv has one, the UI drawn on transparency
             ui::VideoSource* videoSource = software ? application.videoSource() : nullptr;
             const bool newPicture = videoSource != nullptr && videoSource->renderVideo();
             const platform::Size size = platform::drawableSize();
             const auto rasterStart = std::chrono::steady_clock::now();
             double viewsMs = 0;
+            render::DirtyRows dirty{0, surface.height};
             if (software) {
                 if (redraw) {
                     if (frame >= 3) {
                         render::resetRasterStats();
                     }
                     const ui::Color clear = application.clearColor();
-                    surface.clear(clear.r, clear.g, clear.b, clear.a);
+                    render::setSoftwareClearColor(vg, clear.r, clear.g, clear.b, clear.a);
                     nvgBeginFrame(vg, static_cast<float>(surface.width), static_cast<float>(surface.height), 1.0f);
                     application.draw(vg);
                     viewsMs = millisecondsSince(rasterStart);
                     nvgEndFrame(vg);
+                    dirty = render::lastDirtyRows(vg);
                     application.markDrawn();
+                } else {
+                    dirty = {0, 0};
                 }
             } else {
                 const float ratio = static_cast<float>(size.width) / kLogicalWidth;
@@ -532,9 +551,11 @@ int run(const Options& options) {
                 if (videoSource != nullptr) {
                     platform::VideoLayer layer = videoSource->videoLayer();
                     layer.changed = newPicture;
-                    platform::presentFrame(surface.rgba.data(), surface.width, surface.height, redraw, &layer);
+                    platform::presentFrame(surface.rgba.data(), surface.width, surface.height, redraw, &layer, dirty.y0,
+                                           dirty.y1);
                 } else {
-                    platform::presentFrame(surface.rgba.data(), surface.width, surface.height, redraw);
+                    platform::presentFrame(surface.rgba.data(), surface.width, surface.height, redraw, nullptr, dirty.y0,
+                                           dirty.y1);
                 }
             } else {
                 platform::swap();
@@ -553,6 +574,8 @@ int run(const Options& options) {
             }
         }
         PF_LOG_INFO("exiting after %d frames", frame);
+        session.stopLocalNews();
+        session.downloads().stop();  // its part files stay: it goes on at the next start
         // the screens' last network jobs go out before the pool stops
         application.closeScreens();
         if (!pool.finish(std::chrono::seconds(2))) {

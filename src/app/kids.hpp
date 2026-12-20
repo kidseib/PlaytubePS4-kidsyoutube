@@ -50,6 +50,7 @@ struct PlayerGates {
     bool comments = false;
     bool chat = false;
     bool channel = false;
+    bool download = false;  // the video may be kept on the console
     bool history = false;  // the video's progress goes into the account's YouTube history
 };
 

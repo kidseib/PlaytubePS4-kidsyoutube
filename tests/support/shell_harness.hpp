@@ -73,6 +73,7 @@ struct Shell {
         session.fixedUtcOffset = 120;
         session.licensesDir = std::string(PLAYTUBE_SOURCE_DIR) + "/resources/licenses";
         session.noticesFile = std::string(PLAYTUBE_SOURCE_DIR) + "/THIRD_PARTY_LICENSES";
+        session.changelogFile = std::string(PLAYTUBE_SOURCE_DIR) + "/CHANGELOG.md";
         application =
             std::make_unique<ui::Application>(ui::Application::Services{pool, mainQueue, metrics, nullptr});
         app::setQueueAdder([this](const youtube::Video& video) { app::addToQueue(session, video); });
@@ -106,12 +107,27 @@ struct Shell {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
     }
+    // a tap: pressed and let go
     void press(Action action) {
+        send(Event::Type::ActionDown, action);
+        send(Event::Type::ActionUp, action);
+        frames();
+    }
+    // held: pressed, then each repeat() as the platform repeats a held key (a press without a release), release()
+    void hold(Action action) {
+        send(Event::Type::ActionDown, action);
+        frames();
+    }
+    void repeat(Action action) { hold(action); }
+    void release(Action action) {
+        send(Event::Type::ActionUp, action);
+        frames();
+    }
+    void send(Event::Type type, Action action) {
         Event event;
-        event.type = Event::Type::ActionDown;
+        event.type = type;
         event.action = action;
         application->handle(event);
-        frames();
     }
 };
 
@@ -174,7 +190,7 @@ inline ui::View* findPressable(ui::View& view, const std::string& text) {
     }
     if (dynamic_cast<ui::Button*>(&view) != nullptr || dynamic_cast<ui::ValueRow*>(&view) != nullptr ||
         dynamic_cast<app::NavTab*>(&view) != nullptr || dynamic_cast<app::PlayerSettingLine*>(&view) != nullptr ||
-        (view.focusable && view.name == "choice card")) {  // (the setup's cards)
+        (view.focusable && (view.name == "choice card" || view.name == "settings category"))) {  // (cards)
         std::vector<std::string> labels;
         texts(view, labels);
         if (!labels.empty() && labels.front() == text) {
@@ -191,6 +207,22 @@ inline ui::View* findPressable(ui::View& view, const std::string& text) {
 
 inline void pressAnywhere(Shell& shell, const std::string& text) {
     ui::View* view = findPressable(shell.application->root(), text);
+    REQUIRE_MESSAGE(view != nullptr, text);
+    REQUIRE(shell.application->focus().focus(view));
+    shell.press(Action::Confirm);
+    shell.frames(3);
+}
+
+// From the Settings tab: the page of the category whose card shows `card`.
+inline void openSettingsPage(Shell& shell, const std::string& card) {
+    pressAnywhere(shell, card);
+    shell.frames(5);
+}
+
+// Presses the button `text` of the dialog on top (a button of the screen under it may have the same text).
+inline void pressInDialog(Shell& shell, const std::string& text) {
+    REQUIRE(shell.application->hasModal());
+    ui::View* view = findPressable(*shell.application->root().children().back(), text);
     REQUIRE_MESSAGE(view != nullptr, text);
     REQUIRE(shell.application->focus().focus(view));
     shell.press(Action::Confirm);

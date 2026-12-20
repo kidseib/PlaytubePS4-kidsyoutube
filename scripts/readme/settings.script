@@ -1,10 +1,10 @@
-# The settings, from the gear beside the account
+# The settings: the six categories' cards, R1 from the home to the last tab
 wait 60
-press Up
-press Right
-press Right
-press Right
-press Right
-press Confirm
+press R1
+press R1
+press R1
+press R1
+press R1
+press R1
 wait 30
 screenshot settings

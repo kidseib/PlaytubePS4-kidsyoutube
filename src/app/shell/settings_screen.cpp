@@ -8,8 +8,10 @@
 #include <string>
 #include <vector>
 
+#include "app/changelog.hpp"
 #include "app/settings.hpp"
 #include "app/update.hpp"
+#include "app/shell/cards.hpp"
 #include "app/shell/chrome.hpp"
 #include "app/shell/licenses.hpp"
 #include "app/shell/nav_bar.hpp"
@@ -22,6 +24,7 @@
 #include "core/utf.hpp"
 #include "core/version.hpp"
 #include "ui/draw.hpp"
+#include "ui/icon_button.hpp"
 #include "ui/i18n.hpp"
 #include "ui/scroll.hpp"
 #include "ui/widgets.hpp"
@@ -31,6 +34,8 @@ namespace playtube::app {
 namespace {
 
 constexpr std::size_t kMaxLicensesBytes = 256 * 1024;
+constexpr std::size_t kMaxChangelogBytes = 512 * 1024;
+const std::string kBullet = "\xE2\x80\xA2 ";  // "• " before a version's entry
 
 std::string accentName(const std::string& id) { return ui::tr("settings.accent." + id); }
 
@@ -44,6 +49,18 @@ std::string languageName(const std::string& tag) {
 }
 
 std::string onOff(bool on) { return ui::tr(on ? "settings.on" : "settings.off"); }
+
+// Pre-load's choices: off (a few minutes ahead in memory, as before), 10 or 30 minutes, the whole video
+const int kPreloads[] = {0, 10, 30, kPreloadWhole};
+std::string preloadName(int minutes) {
+    if (minutes == 0) {
+        return ui::tr("settings.off");
+    }
+    if (minutes == kPreloadWhole) {
+        return ui::tr("settings.preload.whole");
+    }
+    return ui::tr("settings.preload.minutes", {std::to_string(minutes)});
+}
 
 std::string categoryName(const std::string& id) { return ui::tr("settings.sponsor." + id); }
 
@@ -121,31 +138,196 @@ private:
     ui::Label* state_;
 };
 
-ui::Label* addHeading(ui::Box& column, const std::string& text) {
-    auto* heading = column.add<ui::Label>(text, ui::FontStyle{ui::theme().fontHeading, ui::FontWeight::SemiBold});
-    heading->margin = {ui::theme().spacingL, 0, 0, 0};
-    return heading;
-}
+constexpr float kCategoryGap = 24;
+constexpr float kCategoryHeight = 250;
+constexpr float kCategoryIcon = 88;
+
+// A category of the settings: its icon over its name, on a surface; focused, filled with the accent as the rows.
+class CategoryCard : public ui::Box {
+public:
+    CategoryCard(ui::Icon icon, std::string text, std::function<void()> onPress)
+        : ui::Box(ui::Axis::Column), shape_(icon) {
+        name = "settings category";
+        focusable = true;
+        drawsOwnFocus = true;
+        width = ui::SizeSpec::fixed(kCategoryNameWidth + 2 * ui::theme().spacingL);
+        height = ui::SizeSpec::fixed(kCategoryHeight);
+        padding = {ui::theme().spacingM, ui::theme().spacingL, ui::theme().spacingM, ui::theme().spacingL};
+        cornerRadius = ui::theme().radius;
+        align = ui::Align::Center;  // the icon and the name in the middle of the card's height
+        crossAlign = ui::CrossAlign::Center;
+        gap = ui::theme().spacingL - ui::theme().spacingS;
+        icon_ = add<ui::View>();  // where the icon is drawn
+        icon_->name = "category icon";
+        icon_->width = ui::SizeSpec::fixed(kCategoryIcon);
+        icon_->height = ui::SizeSpec::fixed(kCategoryIcon);
+        label_ = add<ui::Label>(std::move(text), categoryNameStyle());
+        label_->width = ui::SizeSpec::fixed(kCategoryNameWidth);
+        label_->align = ui::TextAlign::Center;
+        label_->maxLines = 2;
+        refresh();
+        bind(platform::Action::Confirm, ui::tr("ui.select"), [onPress = std::move(onPress)] {
+            onPress();
+            return true;
+        });
+    }
+    void onFocusChanged(bool focused) override {
+        focused_ = focused;
+        refresh();
+    }
+    void onThemeChanged() override {
+        refresh();
+        ui::Box::onThemeChanged();
+    }
+    void draw(NVGcontext* vg) const override {
+        ui::Box::draw(vg);
+        nvgSave(vg);
+        nvgTranslate(vg, std::roundf(icon_->frame.x), std::roundf(icon_->frame.y));
+        ui::drawIconShape(vg, shape_, kCategoryIcon, 5, focused_ ? ui::theme().onAccent : ui::theme().text);
+        nvgRestore(vg);
+    }
+
+private:
+    void refresh() {
+        background = focused_ ? ui::theme().controlFocused : ui::theme().control;
+        label_->color = focused_ ? ui::theme().onAccent : ui::theme().text;
+        markDirty();
+    }
+    ui::Icon shape_;
+    bool focused_ = false;
+    ui::View* icon_;
+    ui::Label* label_;
+};
 
 class SettingsScreen : public ShellScreen {
 public:
-    explicit SettingsScreen(AppSession& session) : ShellScreen(session) {
+    // `page`: the tab (the categories' cards), or one category's rows, pushed over it
+    SettingsScreen(AppSession& session, SettingsPage page) : ShellScreen(session), page_(page) {
+        pages().push_back(this);
         auto* scroll = add<ui::VScroll>();
         scroll->policy = ui::VScroll::Policy::Nearest;
         auto content = std::make_unique<ui::Box>(ui::Axis::Column);
         content->padding = pagePadding();
         content->gap = ui::theme().spacingM;
-        ui::Box* column = content.get();
-        column->add<NavBar>(session_, Tab::Settings);
-        bindTabKeys(*this, session_, Tab::Settings);
-        banner_ = column->add<UpdateBanner>([this] { pressUpdate(); });
-        banner_->margin = {ui::theme().spacingS, 0, 0, 0};
+        ui::Box& column = *content;
+        if (page_ == SettingsPage::Cards) {
+            buildCards(column);
+        } else {
+            column.add<ui::Label>(pageTitle(page_), ui::FontStyle{ui::theme().fontLogo, ui::FontWeight::Bold});
+            const std::size_t title = column.children().size();
+            switch (page_) {
+            case SettingsPage::Display:
+                buildDisplay(column);
+                break;
+            case SettingsPage::Playback:
+                buildPlayback(column);
+                break;
+            case SettingsPage::HomeVideos:
+                buildHomeVideos(column);
+                break;
+            case SettingsPage::SponsorBlock:
+                buildSponsorBlock(column);
+                break;
+            case SettingsPage::Account:
+                buildAccount(column);
+                break;
+            case SettingsPage::About:
+                buildAbout(column);
+                break;
+            case SettingsPage::Cards:
+                break;
+            }
+            if (column.children().size() > title) {
+                remembered = column.children()[title].get();  // the first setting, not the title
+            }
+        }
+        refreshUpdate();
+        scroll->setContent(std::move(content));
+    }
 
-        addHeading(*column, ui::tr("settings.display"));
-        accent_ = column->add<ui::ValueRow>(ui::tr("settings.accent"), accentName(session_.settings().accent),
+    // a download this page started stops with it (its token): the others must not wait for it
+    ~SettingsScreen() override {
+        auto& all = pages();
+        all.erase(std::remove(all.begin(), all.end(), this), all.end());
+        if (downloadOwner_ && session_.updateProgress.downloading) {
+            session_.updateProgress = UpdateProgress{};
+        }
+    }
+
+    void onShow() override {
+        ShellScreen::onShow();
+        refreshUpdate();  // the check at start may have answered since; a package downloaded from À propos
+    }
+
+private:
+    static std::string pageTitle(SettingsPage page) {
+        switch (page) {
+        case SettingsPage::Display:
+            return ui::tr("settings.display");
+        case SettingsPage::Playback:
+            return ui::tr("settings.playback");
+        case SettingsPage::HomeVideos:
+            return ui::tr("settings.category.home");
+        case SettingsPage::SponsorBlock:
+            return "SponsorBlock";
+        case SettingsPage::Account:
+            return ui::tr("settings.category.account");
+        case SettingsPage::About:
+            return ui::tr("settings.about");
+        case SettingsPage::Cards:
+            break;
+        }
+        return ui::tr("shell.tab.settings");
+    }
+
+    // the tab: the bar, the update banner while a newer Playtube is published, the six cards in two rows of three
+    void buildCards(ui::Box& column) {
+        column.add<NavBar>(session_, Tab::Settings);
+        bindTabKeys(*this, session_, Tab::Settings);
+        banner_ = column.add<UpdateBanner>([this] { pressUpdate(); });
+        banner_->margin = {ui::theme().spacingS, 0, 0, 0};
+        column.add<ui::Label>(ui::tr("shell.tab.settings"), ui::FontStyle{ui::theme().fontLogo, ui::FontWeight::Bold});
+        const std::pair<SettingsPage, ui::Icon> pages[] = {
+            {SettingsPage::Display, ui::Icon::Palette}, {SettingsPage::Playback, ui::Icon::Play},
+            {SettingsPage::HomeVideos, ui::Icon::Home}, {SettingsPage::SponsorBlock, ui::Icon::SkipForward},
+            {SettingsPage::Account, ui::Icon::Person},  {SettingsPage::About, ui::Icon::Info}};
+        AppSession* shared = &session_;
+        ui::Box* row = nullptr;
+        for (std::size_t i = 0; i < 6; ++i) {
+            if (i % 3 == 0) {
+                row = column.add<ui::Box>(ui::Axis::Row);
+                row->gap = kCategoryGap;
+            }
+            const SettingsPage page = pages[i].first;
+            auto* card = row->add<CategoryCard>(pages[i].second, pageTitle(page), [this, shared, page] {
+                later([shared, page] {
+                    if (ui::Application* app = ui::Application::current()) {
+                        app->push(makeSettingsPage(*shared, page));
+                    }
+                });
+            });
+            if (i == 0) {
+                remembered = card;
+            }
+        }
+        if (session_.update) {
+            remembered = banner_;  // the screen opens on the banner
+        }
+    }
+
+    void buildDisplay(ui::Box& column) {
+        accent_ = column.add<ui::ValueRow>(ui::tr("settings.accent"), accentName(session_.settings().accent),
                                             [this] { chooseAccent(); });
-        language_ = column->add<ui::ValueRow>(ui::tr("settings.language"), "", [this] { chooseLanguage(); });
-        logo_ = column->add<ui::ValueRow>(ui::tr("settings.logo"), logoName(session_.settings().logo), [this] {
+        language_ = column.add<ui::ValueRow>(ui::tr("settings.language"), "", [this] { chooseLanguage(); });
+        size_ = column.add<ui::ValueRow>(ui::tr("settings.interface_size"), sizeName(session_.settings().largeInterface),
+                                          [this] {
+            Settings& settings = session_.settings();
+            settings.largeInterface = !settings.largeInterface;
+            session_.saveSettings();
+            setLargeCards(settings.largeInterface);  // the screens opened from now on
+            size_->setValue(sizeName(settings.largeInterface));
+        });
+        logo_ = column.add<ui::ValueRow>(ui::tr("settings.logo"), logoName(session_.settings().logo), [this] {
             Settings& settings = session_.settings();
             settings.logo = settings.logo == "youtube" ? "playtube" : "youtube";
             session_.saveSettings();
@@ -153,66 +335,55 @@ public:
             session_.applyLogo();
         });
         refreshLanguage();
-        remembered = accent_;  // the first setting, not the bar above it
+    }
 
-        AppSession* shared = &session_;
-        addHeading(*column, ui::tr("settings.playback"));
-        quality_ = column->add<ui::ValueRow>(ui::tr("settings.quality"), heightName(session_.settings().maxHeight),
+    void buildPlayback(ui::Box& column) {
+        quality_ = column.add<ui::ValueRow>(ui::tr("settings.quality"), heightName(session_.settings().maxHeight),
                                              [this] { chooseQuality(); });
-        sponsor_ = column->add<ui::ValueRow>("SponsorBlock", onOff(session_.settings().sponsorBlock), [this] {
-            session_.settings().sponsorBlock = !session_.settings().sponsorBlock;
-            session_.saveSettings();
-            sponsor_->setValue(onOff(session_.settings().sponsorBlock));
-        });
-        autoplay_ = column->add<ui::ValueRow>(ui::tr("settings.autoplay"), onOff(session_.settings().autoplay),
+        autoplay_ = column.add<ui::ValueRow>(ui::tr("settings.autoplay"), onOff(session_.settings().autoplay),
                                               [this] {
             session_.settings().autoplay = !session_.settings().autoplay;
             session_.saveSettings();
             autoplay_->setValue(onOff(session_.settings().autoplay));
         });
-        subtitleSize_ = column->add<ui::ValueRow>(ui::tr("settings.subtitle_size"),
+        preload_ = column.add<ui::ValueRow>(ui::tr("settings.preload"), preloadName(session_.settings().preloadMinutes),
+                                             [this] { choosePreload(); });
+        subtitleSize_ = column.add<ui::ValueRow>(ui::tr("settings.subtitle_size"),
                                                   subtitleSizeName(session_.settings().subtitleSize),
                                                   [this] { chooseSubtitleSize(); });
-        subtitleBackground_ = column->add<ui::ValueRow>(ui::tr("settings.subtitle_background"),
+        subtitleBackground_ = column.add<ui::ValueRow>(ui::tr("settings.subtitle_background"),
                                                         onOff(session_.settings().subtitleBackground), [this] {
             session_.settings().subtitleBackground = !session_.settings().subtitleBackground;
             session_.saveSettings();
             subtitleBackground_->setValue(onOff(session_.settings().subtitleBackground));
         });
-        dislikes_ = column->add<ui::ValueRow>(ui::tr("settings.dislikes"), onOff(session_.settings().dislikes), [this] {
-            session_.settings().dislikes = !session_.settings().dislikes;
-            session_.saveSettings();
-            dislikes_->setValue(onOff(session_.settings().dislikes));
-        });
-        dearrow_ = column->add<ui::ValueRow>(ui::tr("settings.dearrow"), onOff(session_.settings().dearrow), [this] {
-            session_.settings().dearrow = !session_.settings().dearrow;
-            session_.saveSettings();
-            dearrow_->setValue(onOff(session_.settings().dearrow));
-        });
-        watchHistory_ = column->add<ui::ValueRow>(ui::tr("settings.watch_history"),
-                                                  onOff(session_.settings().watchHistory), [this] {
-            session_.settings().watchHistory = !session_.settings().watchHistory;
-            session_.saveSettings();
-            watchHistory_->setValue(onOff(session_.settings().watchHistory));
-        });
-        column->add<ui::ValueRow>(ui::tr("settings.sponsor.categories"), "", [shared] {
-            ui::Application::current()->push(makeSponsorCategories(*shared));
-        });
-        invidious_ = column->add<ui::ValueRow>(ui::tr("settings.invidious"), invidiousName(),
+        invidious_ = column.add<ui::ValueRow>(ui::tr("settings.invidious"), invidiousName(),
                                                [this] { editInvidious(); });
+    }
 
-        addHeading(*column, ui::tr("shell.tab.home"));
-        column->add<ui::ValueRow>(ui::tr("settings.topics"), "", [shared] {
+    void buildHomeVideos(ui::Box& column) {
+        AppSession* shared = &session_;
+        column.add<ui::ValueRow>(ui::tr("settings.topics"), "", [shared] {
             ui::Application::current()->push(makeTopics(*shared));
         });
-        shorts_ = column->add<ui::ValueRow>(ui::tr("settings.shorts"), onOff(session_.settings().shorts), [this] {
+        shorts_ = column.add<ui::ValueRow>(ui::tr("settings.shorts"), onOff(session_.settings().shorts), [this] {
             session_.settings().shorts = !session_.settings().shorts;
             session_.saveSettings();
             shorts_->setValue(onOff(session_.settings().shorts));
         });
-
-        addHeading(*column, ui::tr("kids.settings_heading"));
-        kidsMode_ = column->add<ui::ValueRow>(ui::tr("kids.mode"), onOff(session_.settings().kidsMode), [this] {
+        dearrow_ = column.add<ui::ValueRow>(ui::tr("settings.dearrow"), onOff(session_.settings().dearrow), [this] {
+            session_.settings().dearrow = !session_.settings().dearrow;
+            session_.saveSettings();
+            dearrow_->setValue(onOff(session_.settings().dearrow));
+        });
+        dislikes_ = column.add<ui::ValueRow>(ui::tr("settings.dislikes"), onOff(session_.settings().dislikes), [this] {
+            session_.settings().dislikes = !session_.settings().dislikes;
+            session_.saveSettings();
+            dislikes_->setValue(onOff(session_.settings().dislikes));
+        });
+        column.add<ui::Label>(ui::tr("kids.settings_heading"),
+                              ui::FontStyle{ui::theme().fontTitle, ui::FontWeight::SemiBold});
+        kidsMode_ = column.add<ui::ValueRow>(ui::tr("kids.mode"), onOff(session_.settings().kidsMode), [this] {
             Settings& settings = session_.settings();
             settings.kidsMode = !settings.kidsMode;
             session_.saveSettings();
@@ -221,26 +392,47 @@ public:
                 later([this] { openKids(session_, KidsTab::Home); });
             }
         });
+    }
 
-        addHeading(*column, ui::tr("settings.account"));
+    void buildSponsorBlock(ui::Box& column) {
+        AppSession* shared = &session_;
+        sponsor_ = column.add<ui::ValueRow>("SponsorBlock", onOff(session_.settings().sponsorBlock), [this] {
+            session_.settings().sponsorBlock = !session_.settings().sponsorBlock;
+            session_.saveSettings();
+            sponsor_->setValue(onOff(session_.settings().sponsorBlock));
+        });
+        column.add<ui::ValueRow>(ui::tr("settings.sponsor.categories"), "", [shared] {
+            ui::Application::current()->push(makeSponsorCategories(*shared));
+        });
+    }
+
+    void buildAccount(ui::Box& column) {
+        AppSession* shared = &session_;
         if (session_.account().signedIn()) {
-            column->add<ui::ValueRow>(ui::tr("settings.account.youtube"), core::withoutEmoji(session_.account().name()),
+            column.add<ui::ValueRow>(ui::tr("settings.account.youtube"), core::withoutEmoji(session_.account().name()),
                                       nullptr);
-            column->add<ui::ValueRow>(ui::tr("settings.signout"), "", [this] { confirmSignOut(); });
+            column.add<ui::ValueRow>(ui::tr("settings.signout"), "", [this] { confirmSignOut(); });
         } else {
-            column->add<ui::ValueRow>(ui::tr("shell.signin"), "", [shared] {
-                openSignIn(*shared, [shared] { openTab(*shared, Tab::Settings); });
+            column.add<ui::ValueRow>(ui::tr("shell.signin"), "", [shared] {
+                openSignIn(*shared, [shared] { reopenAccount(*shared); });
             });
         }
+        watchHistory_ = column.add<ui::ValueRow>(ui::tr("settings.watch_history"),
+                                                  onOff(session_.settings().watchHistory), [this] {
+            session_.settings().watchHistory = !session_.settings().watchHistory;
+            session_.saveSettings();
+            watchHistory_->setValue(onOff(session_.settings().watchHistory));
+        });
+
         if (!session_.account().signedIn()) {
             // without an account: what is kept on the console
-            localHistory_ = column->add<ui::ValueRow>(ui::tr("settings.local_history"),
+            localHistory_ = column.add<ui::ValueRow>(ui::tr("settings.local_history"),
                                                       onOff(session_.settings().localHistory), [this] {
                 session_.settings().localHistory = !session_.settings().localHistory;
                 session_.saveSettings();
                 localHistory_->setValue(onOff(session_.settings().localHistory));
             });
-            column->add<ui::ValueRow>(ui::tr("settings.local_history.clear"), "", [this] {
+            column.add<ui::ValueRow>(ui::tr("settings.local_history.clear"), "", [this] {
                 ui::Application::current()->showModal(ui::makeDialog(
                     ui::tr("settings.local_history.clear"), ui::tr("settings.local_history.confirm"),
                     {{ui::tr("settings.local_history.clear"),
@@ -252,49 +444,51 @@ public:
                      {ui::tr("ui.cancel"), [] {}}}));
             });
         }
+    }
 
-        addHeading(*column, ui::tr("settings.about"));
-        column->add<ui::ValueRow>(ui::tr("settings.version"), core::version(), nullptr);
-        column->add<ui::ValueRow>(ui::tr("settings.setup"), "", [shared] {
-            ui::Application::current()->replace(makeSetup(*shared));
+    void buildAbout(ui::Box& column) {
+        AppSession* shared = &session_;
+        column.add<ui::ValueRow>(ui::tr("settings.version"), core::version(), nullptr);
+        column.add<ui::ValueRow>(ui::tr("settings.whats_new"), "", [shared] {
+            ui::Application::current()->push(makeWhatsNew(*shared));
         });
-        crashReports_ = column->add<ui::ValueRow>(ui::tr("settings.crash_reports"), "", [this] {
+        update_ = column.add<ui::ValueRow>(ui::tr("settings.update"), "", [this] { pressUpdate(); });
+        crashReports_ = column.add<ui::ValueRow>(ui::tr("settings.crash_reports"), "", [this] {
             session_.settings().crashReports = !session_.settings().crashReports;
             session_.saveSettings();
             crashReports_->setValue(ui::tr(session_.settings().crashReports ? "settings.on" : "settings.off"));
         });
         crashReports_->setValue(ui::tr(session_.settings().crashReports ? "settings.on" : "settings.off"));
-        update_ = column->add<ui::ValueRow>(ui::tr("settings.update"), "", [this] { pressUpdate(); });
-        refreshUpdate();
-        if (session_.update) {
-            remembered = banner_;  // the screen opens on the banner
-        }
-        column->add<ui::ValueRow>(ui::tr("settings.licenses"), "", [shared] {
+        column.add<ui::ValueRow>(ui::tr("settings.setup"), "", [shared] {
+            ui::Application::current()->replace(makeSetup(*shared));
+        });
+        column.add<ui::ValueRow>(ui::tr("settings.licenses"), "", [shared] {
             ui::Application::current()->push(makeLicenses(*shared));
         });
-        scroll->setContent(std::move(content));
     }
 
-    void onShow() override {
-        ShellScreen::onShow();
-        refreshUpdate();  // the check at start may have answered since
-    }
-
-private:
     // ---- software update
 
+    // the banner (on the cards) and the row (À propos) as the update stands: each exists on one page only
     void refreshUpdate() {
-        if (downloading_) {
-            return;  // the progress shows there
+        const UpdateProgress& progress = session_.updateProgress;
+        if (progress.downloading) {
+            showProgress(progress.percent);
+            return;
         }
-        banner_->visible = session_.update.has_value();
-        if (session_.update) {
-            banner_->set(ui::tr("settings.update.banner", {session_.update->version}),
-                         ui::tr(ready_ ? "settings.update.banner_ready" : "settings.update.banner_text"),
-                         ui::tr(ready_ ? "settings.update.ready" : "settings.update.download"));
+        if (banner_ != nullptr) {
+            banner_->visible = session_.update.has_value();
+            if (session_.update) {
+                banner_->set(ui::tr("settings.update.banner", {session_.update->version}),
+                             ui::tr(progress.ready ? "settings.update.banner_ready" : "settings.update.banner_text"),
+                             ui::tr(progress.ready ? "settings.update.ready" : "settings.update.download"));
+            }
+            banner_->markDirty();
         }
-        banner_->markDirty();
-        if (ready_) {
+        if (update_ == nullptr) {
+            return;
+        }
+        if (progress.ready) {
             update_->setValue(ui::tr("settings.update.ready"));
         } else if (session_.update) {
             update_->setValue(ui::tr("settings.update.available", {session_.update->version}));
@@ -306,12 +500,14 @@ private:
     }
 
     void pressUpdate() {
-        if (downloading_) {
+        if (session_.updateProgress.downloading) {
             return;
         }
         if (!session_.update) {
             session_.updateChecked = false;  // asked again
-            update_->setValue(ui::tr("settings.update.checking"));
+            if (update_ != nullptr) {
+                update_->setValue(ui::tr("settings.update.checking"));
+            }
             session_.checkForUpdate([this, token = token_] {
                 if (token.cancelled()) {
                     return;
@@ -324,15 +520,20 @@ private:
             return;
         }
         const Release release = *session_.update;
-        if (ready_) {
+        if (session_.updateProgress.ready) {
             showInstall(release);
             return;
         }
         const std::string megabytes = std::to_string((release.size + 999999) / 1000000);
+        std::vector<std::string> notes;  // what is new in it, before the button that downloads it
+        for (const std::string& entry : release.notes) {
+            notes.push_back(kBullet + entry);
+        }
         ui::Application::current()->showModal(ui::makeDialog(
             ui::tr("settings.update.title", {release.version}), ui::tr("settings.update.explain", {megabytes}),
             {{ui::tr("settings.update.download"), [this, release] { later([this, release] { download(release); }); }},
-             {ui::tr("ui.cancel"), {}}}));
+             {ui::tr("ui.cancel"), {}}},
+            -1, std::move(notes)));
     }
 
     // the package to /data/pkg, its progress on the row; then how to install it
@@ -342,8 +543,9 @@ private:
             ui::Application::current()->toast(ui::tr("settings.update.failed"));
             return;
         }
-        downloading_ = true;
-        showProgress(0);
+        session_.updateProgress = UpdateProgress{true, 0, false};
+        downloadOwner_ = true;
+        refreshAllUpdates();
         const net::HttpClient* http = &session_.http();
         const std::string target = *path;
         const core::CancelToken token = token_;
@@ -357,8 +559,9 @@ private:
                         const int now = total > 0 ? static_cast<int>(received * 100 / total) : 0;
                         if (now != percent->exchange(now) && app != nullptr) {
                             app->mainQueue().post([this, token, now] {
-                                if (!token.cancelled() && downloading_) {
-                                    showProgress(now);
+                                if (!token.cancelled() && session_.updateProgress.downloading) {
+                                    session_.updateProgress.percent = now;
+                                    refreshAllUpdates();
                                 }
                             });
                         }
@@ -366,17 +569,29 @@ private:
                     token);
             },
             [this, release](core::Result<core::Unit> done) {
-                downloading_ = false;
+                session_.updateProgress.downloading = false;
                 if (!done.ok()) {
                     PF_LOG_WARN("update: %s", done.error().message.c_str());
-                    refreshUpdate();
+                    refreshAllUpdates();
                     ui::Application::current()->toast(ui::tr("settings.update.failed"));
                     return;
                 }
-                ready_ = true;
-                refreshUpdate();
+                session_.updateProgress.ready = true;
+                refreshAllUpdates();
                 showInstall(release);
             });
+    }
+
+    // every settings page alive (main thread): a download one of them started shows on all of them (the banner's
+    // on the About row, and back)
+    static std::vector<SettingsScreen*>& pages() {
+        static std::vector<SettingsScreen*> all;
+        return all;
+    }
+    static void refreshAllUpdates() {
+        for (SettingsScreen* page : pages()) {
+            page->refreshUpdate();
+        }
     }
 
     void showInstall(const Release& release) {
@@ -388,8 +603,10 @@ private:
 
     void showProgress(int percent) {
         const std::string progress = ui::tr("settings.update.progress", {std::to_string(percent)});
-        update_->setValue(progress);
-        if (session_.update) {
+        if (update_ != nullptr) {
+            update_->setValue(progress);
+        }
+        if (banner_ != nullptr && session_.update) {
             banner_->set(ui::tr("settings.update.banner", {session_.update->version}),
                          ui::tr("settings.update.banner_text"), progress);
         }
@@ -397,6 +614,7 @@ private:
 
     static std::string logoName(const std::string& logo) { return logo == "youtube" ? "YouTube" : "Playtube"; }
 
+    static std::string sizeName(bool large) { return ui::tr(large ? "settings.interface_size.large" : "settings.interface_size.normal"); }
     static std::string subtitleSizeName(const std::string& size) { return ui::tr("settings.subtitle_size." + size); }
 
     void chooseSubtitleSize() {
@@ -420,6 +638,23 @@ private:
     std::string invidiousName() const {
         const std::string& address = session_.settings().invidious;
         return address.empty() ? ui::tr("settings.invidious.none") : address;
+    }
+
+    void choosePreload() {
+        std::vector<std::string> names;
+        int selected = 0;
+        for (int i = 0; i < 4; ++i) {
+            names.push_back(preloadName(kPreloads[i]));
+            if (session_.settings().preloadMinutes == kPreloads[i]) {
+                selected = i;
+            }
+        }
+        ui::Application::current()->showModal(
+            ui::makeChoiceDialog(ui::tr("settings.preload"), names, selected, [this](int index) {
+                session_.settings().preloadMinutes = kPreloads[index];
+                session_.saveSettings();
+                preload_->setValue(preloadName(kPreloads[index]));
+            }));
     }
 
     void chooseQuality() {
@@ -474,9 +709,17 @@ private:
                   // that one out too
                   (void)token;
 #endif
-                  openTab(*shared, Tab::Settings);
+                  reopenAccount(*shared);
               }},
              {ui::tr("ui.cancel"), [] {}}}));
+    }
+
+    // after a sign-in or a sign-out from Compte et historique: the tabs as the account now is, and that page again
+    static void reopenAccount(AppSession& session) {
+        openTab(session, Tab::Settings);
+        if (ui::Application* app = ui::Application::current()) {
+            app->push(makeSettingsPage(session, SettingsPage::Account));
+        }
     }
 
     void chooseAccent() {
@@ -525,25 +768,27 @@ private:
                                                                  : ui::tr("settings.language.next_start", {name}));
     }
 
-    ui::ValueRow* accent_;
-    ui::ValueRow* language_;
-    ui::ValueRow* quality_;
-    ui::ValueRow* sponsor_;
-    ui::ValueRow* autoplay_;
-    ui::ValueRow* invidious_;
+    ui::ValueRow* accent_ = nullptr;
+    ui::ValueRow* language_ = nullptr;
+    ui::ValueRow* quality_ = nullptr;
+    ui::ValueRow* sponsor_ = nullptr;
+    ui::ValueRow* autoplay_ = nullptr;
+    ui::ValueRow* invidious_ = nullptr;
     ui::ValueRow* update_ = nullptr;
     ui::ValueRow* subtitleSize_ = nullptr;
     ui::ValueRow* dislikes_ = nullptr;
     ui::ValueRow* watchHistory_ = nullptr;
     ui::ValueRow* dearrow_ = nullptr;
+    ui::ValueRow* preload_ = nullptr;
     ui::ValueRow* shorts_ = nullptr;
     ui::ValueRow* kidsMode_ = nullptr;
     ui::ValueRow* logo_ = nullptr;
+    ui::ValueRow* size_ = nullptr;
     ui::ValueRow* subtitleBackground_ = nullptr;
     ui::ValueRow* crashReports_ = nullptr;
     ui::ValueRow* localHistory_ = nullptr;
-    bool downloading_ = false;
-    bool ready_ = false;  // the package is in /data/pkg
+    SettingsPage page_;
+    bool downloadOwner_ = false;  // this page started the download in progress
     UpdateBanner* banner_ = nullptr;
 };
 
@@ -718,6 +963,45 @@ public:
     }
 };
 
+// Nouveautés: each version of the changelog shipped with Playtube, the newest first, and its entries as written
+// (in English); one focusable paragraph per entry (the pad scrolls through them).
+class WhatsNewScreen : public ShellScreen {
+public:
+    explicit WhatsNewScreen(AppSession& session) : ShellScreen(session) {
+        auto* scroll = add<ui::VScroll>();
+        scroll->policy = ui::VScroll::Policy::Nearest;
+        auto content = std::make_unique<ui::Box>(ui::Axis::Column);
+        content->padding = pagePadding();
+        content->gap = ui::theme().spacingM;
+        content->add<ui::Label>(ui::tr("settings.whats_new"), ui::FontStyle{ui::theme().fontLogo, ui::FontWeight::Bold});
+        std::string text;
+        std::vector<VersionNotes> versions;
+        if (core::readSmallFile(session_.changelogFile, kMaxChangelogBytes, text) == core::ReadStatus::Ok) {
+            versions = parseChangelog(text);
+        }
+        if (versions.empty()) {
+            content->add<Paragraph>(ui::tr("whats_new.none"));
+        }
+        for (const VersionNotes& version : versions) {
+            auto* heading = content->add<ui::Box>(ui::Axis::Row);
+            heading->gap = ui::theme().spacingM;
+            heading->crossAlign = ui::CrossAlign::Center;
+            heading->margin.top = ui::theme().spacingL;
+            heading->add<ui::Label>(version.version, ui::FontStyle{ui::theme().fontHeading, ui::FontWeight::SemiBold});
+            auto* date = heading->add<ui::Label>(version.date, bodyText());
+            date->color = ui::theme().textSecondary;
+            date->visible = !version.date.empty();
+            for (const std::string& entry : version.entries) {
+                auto* line = content->add<Paragraph>(kBullet + entry);
+                line->style = bodyText();
+                line->width = ui::SizeSpec::fixed(1400);  // lines a reader's eye can follow
+                line->color = ui::theme().text;
+            }
+        }
+        scroll->setContent(std::move(content));
+    }
+};
+
 // One licence: the texts of a component, one focusable paragraph per block (the pad scrolls through them).
 class LicenseTextScreen : public ShellScreen {
 public:
@@ -805,8 +1089,20 @@ public:
 
 }  // namespace
 
-std::unique_ptr<ui::Screen> makeSettings(AppSession& session) { return std::make_unique<SettingsScreen>(session); }
+std::unique_ptr<ui::Screen> makeSettings(AppSession& session) { return makeSettingsPage(session, SettingsPage::Cards); }
+
+std::unique_ptr<ui::Screen> makeSettingsPage(AppSession& session, SettingsPage page) {
+    if (session.settings().kidsMode) {
+        // the kids mode's own settings are behind the parent code, never this screen
+        return makeKids(session, page == SettingsPage::Account ? KidsTab::Parents : KidsTab::Home);
+    }
+    return std::make_unique<SettingsScreen>(session, page);
+}
+
+ui::FontStyle categoryNameStyle() { return ui::FontStyle{ui::theme().fontHeading, ui::FontWeight::SemiBold}; }
 std::unique_ptr<ui::Screen> makeLicenses(AppSession& session) { return std::make_unique<LicensesScreen>(session); }
+
+std::unique_ptr<ui::Screen> makeWhatsNew(AppSession& session) { return std::make_unique<WhatsNewScreen>(session); }
 std::unique_ptr<ui::Screen> makeSponsorCategories(AppSession& session) {
     return std::make_unique<SponsorCategoriesScreen>(session);
 }
